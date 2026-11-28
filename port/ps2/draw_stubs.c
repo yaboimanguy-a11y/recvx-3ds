@@ -92,7 +92,11 @@ void Ps2SwapDBuff(void)
                 t_next = t0;
                 behind = 0;
             }
+#ifdef RECVX_O3DS
+            if (behind > 4000 && run < 3)       /* the Old 3DS: up to 3 in a row in auto too */
+#else
             if (behind > 4000 && run < (mode == 1 ? 3 : 2))
+#endif
                 g_skip_draw = 1;
             if (behind <= 0) {
                 int pv = prof_enter(10 /* PB_WAIT */);

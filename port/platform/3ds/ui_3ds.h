@@ -8,6 +8,7 @@ typedef struct UiSettings {
     int stretch;      /* 1: widescreen (stretched), 0: 4:3 */
     int logging;      /* 1: write recvx_log.txt (off by default) */
     int fast_doors;   /* 1: door and stairs scenes run 3 times as fast */
+    int shadows;      /* 1: the characters' real-time shadows (on; off on the Old 3DS) */
 } UiSettings;
 extern UiSettings g_ui;
 

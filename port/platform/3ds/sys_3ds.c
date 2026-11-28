@@ -32,6 +32,7 @@ void sys3ds_open_log(void)
 }
 
 int plat_frame_skip(void) { return g_ui.frame_skip; }
+int plat_shadows(void) { return g_ui.shadows; }
 int plat_logging(void) { return g_log != NULL; }
 int plat_widescreen(void) { return g_ui.stretch; }
 int plat_fast_doors(void) { return g_ui.fast_doors; }

@@ -1,7 +1,7 @@
 Resident Evil Code: Veronica X - native port, New Nintendo 3DS
 ==============================================================
 
-Version 0.2.0.  New 3DS / New 3DS XL / New 2DS XL only.
+Version 0.3.0.  New 3DS / New 3DS XL / New 2DS XL only.
 
 1. Put your own dump of the US PS2 disc (SLUS-20184) in this folder
    as a .iso (any file name), next to recvx.3dsx.
@@ -9,6 +9,16 @@ Version 0.2.0.  New 3DS / New 3DS XL / New 2DS XL only.
        /3ds/recvx/recvx.3dsx
        /3ds/recvx/RE code veronica.iso
 3. Start "Resident Evil CVX" from the Homebrew Launcher.
+
+Or install it on the HOME Menu (recvx.cia, needs custom firmware with FBI):
+   a. Do steps 1 and 2 above; the disc image stays in /3ds/recvx (the
+      HOME Menu app uses the same folder, saves and settings).
+   b. Copy recvx.cia anywhere on the SD card (e.g. /cias/recvx.cia).
+   c. In FBI: SD -> the folder -> recvx.cia -> Install and delete CIA (or
+      Install CIA).  The game then has its own icon on the HOME Menu.
+   "Check for updates" in the HOME Menu app downloads the new recvx.cia
+   and installs it over itself: restart the game afterwards.  To remove
+   it: System Settings -> Data Management -> Nintendo 3DS -> Software.
 
 Sound needs the 3DS's DSP firmware dump, /3ds/dspfirm.cdc (run the DSP1
 homebrew once to make it).  Without it the game runs silent.
@@ -25,7 +35,8 @@ at the top; a radar of the room below, which turns with the camera: the
 floor, walls, you (green arrow), enemies (red), doors (blue outline),
 items (yellow), item boxes (green) and typewriters (white, once you have
 used them).  Footer buttons: Items, Map, Turn (a quick 180).
-Settings also has Door scenes: Fast, and Save State / Load State: one
+Settings also has Door scenes: Fast, Shadows (the characters' real-time
+shadows, on by default), and Save State / Load State: one
 slot, any time you are in control, no typewriter or ink ribbon needed.
 Load restarts the room with you where you saved, with your health, items
 and progress; the room's enemies start as they do on entering a room.
@@ -43,7 +54,7 @@ needs cacert.pem in this folder).  Kept in settings.txt here.
 With logging on (settings), the app writes recvx_log.txt in this folder.  Saves go to
 the mc0 folder here.
 
-Not done yet: movies (skipped), character shadows, sound reverb.  The full
+Not done yet: movies (skipped), sound reverb.  The full
 list of known issues is on the release page:
 https://github.com/yaboimanguy-a11y/recvx-3ds/releases
 

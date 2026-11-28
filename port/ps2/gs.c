@@ -859,7 +859,9 @@ static void trx_local_(void)
  * of the GS memory pages it reads (ch): a slot that holds picture A, then B,
  * then A again finds A's decoded texture again instead of decoding it. */
 #define TEXC 512
-#ifdef RECVX_O3DS
+#if defined(RECVX_O3DS) && defined(RECVX_O3DS_BIG)
+#define TEX_BUDGET (20u << 20)      /* the Old 3DS CIA (80 MB mode): a 32 MB linear heap */
+#elif defined(RECVX_O3DS)
 #define TEX_BUDGET (7u << 20)       /* the 16 MB linear heap of the original 3DS build */
 #else
 #define TEX_BUDGET (28u << 20)      /* real GPU bytes (16-bit textures count half); the
@@ -1464,6 +1466,61 @@ int gs_models_dropped(void)
     return 0;
 }
 
+/* ---- the characters' shadows ----------------------------------------------
+ * The game draws them as modifier volumes (effect.c, ps2_dummy.c
+ * Ps2ShadowMain0/Main1/Draw/End): per caster, the volume's front faces are
+ * added into a 16-bit buffer (0x17C) and its back faces subtracted, both
+ * depth-tested against the scene and not writing depth; what stays non-zero
+ * is floor inside the volume.  A sprite textured from that buffer then
+ * darkens the frame there ((Cd - Cs) blend) and a black sprite clears the
+ * box.  Here the count goes in the stencil buffer: the volume triangles
+ * count up / down on the screen's own depth, the darkening sprite draws
+ * where the count is not 0, the clearing sprite sets it back to 0. */
+int plat_shadows(void);
+extern float Ps2_zbuff_a, Ps2_zbuff_b;
+static u_int st_sh_up, st_sh_down, st_sh_res, st_sh_fog;   /* for the log */
+
+/* a shadow buffer (an off-screen buffer that gets triangles) at this address */
+static int shadow_buf(u_int tbp)
+{
+    u_int k;
+    for (k = 0; k < offs_n; k++)
+        if (offs[k].tbp == tbp && (offs[k].tris_cur || offs[k].tris_prev))
+            return 1;
+    return 0;
+}
+
+/* RState.stencil for a draw of the shadow pass (0: not one); a draw into the
+ * shadow buffer goes to the screen instead (*tgt = -1) */
+static int shadow_mode(const Ctx *c, u_long prim, int rp, int *tgt)
+{
+    u_int fbp = F(c->frame, 0, 9);
+    if (*tgt == -2 && fbp != main_fbp && fbp != SHOW_FBP && F(c->frame, 24, 6) == SCE_GS_PSMCT16S &&
+        shadow_buf(fbp * 32u)) {
+        if (rp == RPRIM_TRI && F(prim, 6, 1)) {
+            u_int a = F(c->alpha, 0, 2), b = F(c->alpha, 2, 2), d = F(c->alpha, 6, 2);
+            if (a == 1 && b == 2 && d == 0) {        /* Cd * FIX + Cs: front faces, add */
+                *tgt = -1;
+                return 1;
+            }
+            if (a == 1 && b == 0 && d == 2) {        /* (Cd - Cs) * FIX: back faces, subtract */
+                *tgt = -1;
+                return 2;
+            }
+            return 0;
+        }
+        if (rp == RPRIM_SPRITE) {                    /* the buffer cleared to black */
+            *tgt = -1;
+            return 4;
+        }
+        return 0;
+    }
+    if (*tgt == -1 && rp == RPRIM_SPRITE && F(prim, 4, 1) && F(c->tex0, 20, 6) == SCE_GS_PSMCT16S &&
+        shadow_buf(F(c->tex0, 0, 14)))
+        return 3;                                    /* the frame darkened where the buffer is not 0 */
+    return 0;
+}
+
 /* GS memory a shown frame buffer starts at: the game's frame buffer and
  * the shown one (640 x 480 each, colour formats) */
 static int fb_dest(u_int dbp, u_int psm)
@@ -1664,7 +1721,52 @@ static void vertex_kick(u_int x, u_int y, u_int z, u_int f, int drawing)
                 plat_log("\n");
             }
         }
-        if (drawing && tgt == -2) {
+        int shadow = drawing && !g_skip_draw && plat_shadows() ? shadow_mode(c, prim, rp, &tgt) : 0;
+        if (shadow) {
+            RState s;
+            RVert out[3];
+            int fst, tme, tw, th, i;
+            state_for(&s, prim & ~(1ull << 4), &fst, &tme, &tw, &th);     /* untextured */
+            s.stencil = (uint8_t)shadow;
+            s.ate = 0;
+            s.fge = 0;
+            s.mist = 0;
+            for (i = 0; i < need; i++)
+                out[i] = gs.vq[i];
+            if (shadow <= 2) {
+                /* a volume face: its view depth from the GS z (the game's
+                 * own formula, Ps2AddPrim3D), so it moves per eye with
+                 * the scene; a step nearer, so a face lying on the floor
+                 * does not flicker */
+                for (i = 0; i < need; i++) {
+                    float zg = out[i].z * 65535.0f, iz = Ps2_zbuff_b != 0.0f ? -(zg + Ps2_zbuff_a) / Ps2_zbuff_b : 0.0f;
+                    out[i].w = iz > 1.0e-6f ? 1.0f / iz : 1.0f;
+                    out[i].z += 1.0f / 65535.0f;
+                }
+                s.stereo = 1;
+                s.abe = 0;
+                if (shadow == 1) st_sh_up++; else st_sh_down++;
+            } else if (shadow == 3) {
+                /* the darkening: what a count of 1 gives on the PS2 (texel
+                 * 0x20 MODULATE the sprite's colour, Ps2_shadow_fog * 3 / 16),
+                 * as a GS-scale colour (0x80 = 1.0) */
+                u_int c0 = gs.vq[need - 1].rgba, r = c0 & 0xFF, g = (c0 >> 8) & 0xFF, b = (c0 >> 16) & 0xFF;
+                u_int rgba = (r / 8) | ((g / 8) << 8) | ((b / 8) << 16) | 0x80000000u;
+                for (i = 0; i < need; i++)
+                    out[i].rgba = rgba;
+                st_sh_res++;
+                st_sh_fog = r;
+            } else {
+                s.abe = 0;
+            }
+            if (!gs.frame_open) {
+                rend_frame_begin();
+                gs.frame_open = 1;
+            }
+            rend_use_target(-1);
+            rend_draw(&s, rp, out, need);
+            gif_draws++;
+        } else if (drawing && tgt == -2) {
             st.fb_reads++;
         } else if (drawing && F(prim, 4, 1) && tex_reads_frame(c->tex0)) {
             /* the texture is a frame buffer (PS2_swap's 75% blend of the
@@ -2477,7 +2579,11 @@ void gs_frame_end(void)
             rend_frame_begin();
         gs.frame_open = 0;
         int pvh = prof_enter(PB_HANDOFF);
+#ifdef RECVX_O3DS
+        if (st.tris3d && !(frame_no & 1)) {     /* the Old 3DS: the radar every other frame */
+#else
         if (st.tris3d) {        /* a 3D frame: the room radar on the bottom screen */
+#endif
             extern void radar_draw(void);
             radar_draw();
         }
@@ -2548,6 +2654,10 @@ void gs_frame_end(void)
                          st_tex_new, st_tex_patch, st_tex_redo, tex_bytes >> 10, rend_linear_free_kb(), plat_heap_free_kb());
             }
             st_tex_new = st_tex_patch = st_tex_redo = 0;
+            if (st_sh_up || st_sh_down || st_sh_res)
+                plat_log("[shadow] last 60 frames: volume faces %u up, %u down; shadows drawn %u (strength %u)\n",
+                         st_sh_up, st_sh_down, st_sh_res, st_sh_fog);
+            st_sh_up = st_sh_down = st_sh_res = 0;
             plat_log("[time] per frame: image uploads %.1f ms, texture building %.1f ms, "
                      "GPU + present %.1f ms, waiting for vblank %.1f ms, the rest (game code) %.1f ms\n",
                      prof_upload_us / 60000.0f, prof_decode_us / 60000.0f, prof_gpu_us / 60000.0f,

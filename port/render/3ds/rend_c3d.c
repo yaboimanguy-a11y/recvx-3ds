@@ -25,7 +25,9 @@ extern const unsigned int r2d_shbin_size;
 #define CANVAS_W 640
 #define CANVAS_H 480
 #define MAX_TEX 1024
-#ifdef RECVX_O3DS
+#if defined(RECVX_O3DS) && defined(RECVX_O3DS_BIG)
+#define VRING_BYTES (3u << 20)  /* the Old 3DS CIA: 3 MB */
+#elif defined(RECVX_O3DS)
 #define VRING_BYTES (3u << 19)  /* 1.5 MB */
 #else
 #define VRING_BYTES (2u << 20)
@@ -467,6 +469,9 @@ static void set_blend(const RState *s)
         src = cia; dst = ca;
     } else if (s->a == 2 && s->b == 2 && s->d == 1) { src = GPU_ZERO; dst = GPU_ONE; }  /* keep Cd */
     else if (s->a == 1 && s->b == 2 && s->d == 0) { src = GPU_ONE; dst = ca; eq = GPU_BLEND_ADD; }
+    else if (s->a == 1 && s->b == 0 && s->d == 2) {                                      /* (Cd - Cs) C */
+        src = ca; dst = ca; eq = GPU_BLEND_REVERSE_SUBTRACT;
+    }
     C3D_AlphaBlend(eq, GPU_BLEND_ADD, src, dst, GPU_ONE, GPU_ZERO);
 }
 
@@ -484,10 +489,35 @@ static void apply_state(const RState *s, C3D_Tex *tex, float su, float sv)
     } else {
         C3D_AlphaTest(false, GPU_ALWAYS, 0);
     }
-    if (s->zte && P.cur_target < 0)
-        C3D_DepthTest(true, zt[s->ztst & 3], s->zmsk ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
-    else
-        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    if (s->stencil && P.cur_target < 0) {
+        /* the game's shadow volumes, counted in the stencil buffer (the
+         * PS2 counts them in a colour buffer: front faces add, back faces
+         * subtract, then the frame is darkened where the count is not 0) */
+        switch (s->stencil) {
+        case 1: case 2:          /* volume faces nearer than the scene: no colour, no depth */
+            C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0xFF);
+            C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP,
+                          s->stencil == 1 ? GPU_STENCIL_INCR_WRAP : GPU_STENCIL_DECR_WRAP);
+            C3D_DepthTest(true, zt[s->ztst & 3], 0);
+            break;
+        case 3:                  /* the shadow: where the count is not 0 */
+            C3D_StencilTest(true, GPU_NOTEQUAL, 0, 0xFF, 0x00);
+            C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+            C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+            break;
+        default:                 /* back to 0 */
+            C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0xFF);
+            C3D_StencilOp(GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE);
+            C3D_DepthTest(false, GPU_ALWAYS, 0);
+            break;
+        }
+    } else {
+        C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+        if (s->zte && P.cur_target < 0)
+            C3D_DepthTest(true, zt[s->ztst & 3], s->zmsk ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
+        else
+            C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    }
     {
         int x0 = s->sc_x0, x1 = s->sc_x1 + 1, y0 = s->sc_y0, y1 = s->sc_y1 + 1;
         if (x1 > P.vw) x1 = P.vw;
@@ -997,6 +1027,9 @@ static void render_job(void)
     present(0, stereo);
     if (stereo)
         present(1, stereo);
+#ifdef RECVX_O3DS
+    if (!(R.frame & 1))         /* the Old 3DS: the bottom screen every other frame (it keeps the last) */
+#endif
     ui_render();                /* the bottom screen */
     if (J.vused)
         GSPGPU_FlushDataCache(J.vring, J.vused);

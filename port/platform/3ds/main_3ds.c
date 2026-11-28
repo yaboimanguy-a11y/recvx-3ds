@@ -20,7 +20,11 @@ u32 __stacksize__ = 1024 * 1024;
 #ifdef RECVX_O3DS
 /* the original 3DS gives an app about 64 MB: the game's arrays take ~43, this
  * pool 16 (textures, vertices, GPU commands), the plain heap the rest */
+#ifdef RECVX_O3DS_BIG
+u32 __ctru_linear_heap_size = 32u << 20;  /* the CIA asks for 80 MB: 16 more, all for the GPU */
+#else
 u32 __ctru_linear_heap_size = 16u << 20;
+#endif
 #else
 /* the New 3DS gives an app 124 MB: the program image (the game's arrays
  * in it) takes ~44, the plain heap needs only a few (audio, disc buffer,

@@ -42,3 +42,5 @@ config/undefined_syms_auto.txt
 # your own game files (never commit)
 private
 .DS_Store
+# CIAs copied out for hardware testing
+release-test

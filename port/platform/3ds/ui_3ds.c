@@ -34,9 +34,9 @@ static int ui_ok, settings_open;
 static u32 c_bg0, c_bg1, c_white, c_dim, c_gold, c_head0, c_head1, c_red;
 
 #ifdef RECVX_O3DS
-UiSettings g_ui = { 1, 0, 0, 0 };       /* frame skip on: it cannot keep up without */
+UiSettings g_ui = { 1, 0, 0, 0, 0 };    /* frame skip on: it cannot keep up without; shadows off */
 #else
-UiSettings g_ui = { 2, 0, 0, 0 };
+UiSettings g_ui = { 2, 0, 0, 0, 1 };
 #endif
 static char app_dir[128];
 
@@ -61,6 +61,7 @@ static void settings_load(void)
         else if (!strcmp(line, "widescreen")) g_ui.stretch = v != 0;
         else if (!strcmp(line, "logging")) g_ui.logging = v != 0;
         else if (!strcmp(line, "fast_doors")) g_ui.fast_doors = v != 0;
+        else if (!strcmp(line, "shadows")) g_ui.shadows = v != 0;
         else if (!strcmp(line, "version")) version = v;
     }
     fclose(f);
@@ -76,8 +77,8 @@ static void settings_save(void)
     f = fopen(path, "w");
     if (!f)
         return;
-    fprintf(f, "version=2\nframe_skip=%d\nwidescreen=%d\nlogging=%d\nfast_doors=%d\n",
-            g_ui.frame_skip, g_ui.stretch, g_ui.logging, g_ui.fast_doors);
+    fprintf(f, "version=2\nframe_skip=%d\nwidescreen=%d\nlogging=%d\nfast_doors=%d\nshadows=%d\n",
+            g_ui.frame_skip, g_ui.stretch, g_ui.logging, g_ui.fast_doors, g_ui.shadows);
     fclose(f);
 }
 
@@ -198,17 +199,17 @@ static void draw_hud(void)
 
 /* ---------------- settings screen ---------------- */
 #define SET_Y0 (HEAD_H + 4.f)
-#define SET_ROW 23.f
-#define SET_H 21.f
-enum { SET_SAVE, SET_LOAD, SET_SKIP, SET_PICTURE, SET_DOORS, SET_LOG, SET_UPDATE, SET_N };
+#define SET_ROW 20.f
+#define SET_H 18.f
+enum { SET_SAVE, SET_LOAD, SET_SKIP, SET_PICTURE, SET_DOORS, SET_SHADOWS, SET_LOG, SET_UPDATE, SET_N };
 
 static void set_row(int i, const char *label, const char *value, u32 vcol)
 {
-    float y = SET_Y0 + i * SET_ROW, vw = text_w(value, 0.44f) + 16;
+    float y = SET_Y0 + i * SET_ROW, vw = text_w(value, 0.42f) + 16;
     C2D_DrawRectSolid(8, y, Z, W - 16, SET_H, RGBA(255, 255, 255, 22));
-    text(label, 18, y + 1, 0.48f, c_white, 0);
+    text(label, 18, y + 1, 0.45f, c_white, 0);
     C2D_DrawRectSolid(W - 16 - vw, y + 2, Z, vw, SET_H - 4, vcol);
-    text(value, W - 16 - vw / 2 - text_w(value, 0.44f) / 2, y + 2, 0.44f, c_white, 0);
+    text(value, W - 16 - vw / 2 - text_w(value, 0.42f) / 2, y + 1.5f, 0.42f, c_white, 0);
 }
 
 static char msg_line[64];
@@ -237,6 +238,7 @@ static void draw_settings(void)
             g_ui.frame_skip == 2 ? blue : g_ui.frame_skip ? on : off);
     set_row(SET_PICTURE, "Picture", g_ui.stretch ? "Widescreen" : "4:3", blue);
     set_row(SET_DOORS, "Door scenes", g_ui.fast_doors ? "Fast" : "Normal", g_ui.fast_doors ? on : blue);
+    set_row(SET_SHADOWS, "Shadows", g_ui.shadows ? "ON" : "OFF", g_ui.shadows ? on : off);
     set_row(SET_LOG, "Logging (recvx_log.txt)", g_ui.logging ? "ON" : "OFF", g_ui.logging ? on : off);
     set_row(SET_UPDATE, "Check for updates", ub, st == UPD_AVAILABLE ? c_red : blue);
     {
@@ -382,6 +384,7 @@ int ui_touch(int x, int y)
         else if (i == SET_PICTURE) g_ui.stretch = !g_ui.stretch;
         else if (i == SET_LOG) g_ui.logging = !g_ui.logging;
         else if (i == SET_DOORS) g_ui.fast_doors = !g_ui.fast_doors;
+        else if (i == SET_SHADOWS) g_ui.shadows = !g_ui.shadows;
         settings_save();
         return i == SET_SKIP ? UI_SKIP : i == SET_PICTURE ? UI_PICTURE : i == SET_LOG ? UI_LOG : UI_NONE;
     }

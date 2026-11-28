@@ -279,6 +279,37 @@ static CHUNK_HEAD *cv_vn_ps2(CHUNK_HEAD *pCnk)
     int use_clip = ((const float *)ClipMatrix2)[0] != 0.0f;
     if (nl > 4)
         nl = 4;
+#ifdef RECVX_O3DS
+    /* the Old 3DS: the two strongest lights only (lighting is most of the
+     * vertex work); strength = intensity x colour, the same for every
+     * vertex of the chunk */
+    CNK_LIGHT sel[2];
+    {
+        int k, ns = 0;
+        float sc[2] = { -1.0f, -1.0f };
+        for (k = 0; k < nl; k++) {
+            float v;
+            if (!lp[k].ulState)
+                continue;
+            v = lp[k].fI * (lp[k].fR + lp[k].fG + lp[k].fB);
+            if (v < 0.0f)
+                v = -v;
+            if (v > sc[0]) {
+                sel[1] = sel[0]; sc[1] = sc[0];
+                sel[0] = lp[k]; sc[0] = v;
+            } else if (v > sc[1]) {
+                sel[1] = lp[k]; sc[1] = v;
+            }
+            ns++;
+        }
+        if (ns > 2)
+            ns = 2;
+        if (ns < nl) {
+            lp = sel;
+            nl = ns;
+        }
+    }
+#endif
     for (i = 0; i < n; i++, b++, fp += 8) {
         float x = fp[0], y = fp[1], z = fp[2], nx = fp[4], ny = fp[5], nz = fp[6];
         float X = m[0] * x + m[4] * y + m[8] * z + m[12];

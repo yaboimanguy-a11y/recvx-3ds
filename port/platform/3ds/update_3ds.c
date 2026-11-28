@@ -4,12 +4,17 @@
  * port/platform/3ds/update_3ds.c), for this app.
  *
  * A background thread (off the game's core) asks the GitHub API for the
- * latest release of RECVX_UPDATE_REPO, compares its tag (v0.2.0) with this
+ * latest release of RECVX_UPDATE_REPO, compares its tag (v0.3.0) with this
  * build's version and, when asked to install, downloads the release's .zip
  * and writes the files under 3ds/recvx/ in it over the ones in the app's
  * folder (each written as .new first, checked, then swapped in).  Nothing
  * else is touched: the disc image, saves, settings and logs stay.  The
  * running program is already in memory, so the new one starts next time.
+ *
+ * Started from the HOME Menu (the CIA, envIsHomebrew() false) it instead
+ * takes the release's recvx.cia (recvx_o3ds.cia for the Old 3DS build) and
+ * installs it with AM as it downloads (am:net, in the RSF); the app's
+ * folder on the SD card is the same either way.
  *
  * HTTPS through libcurl + mbedTLS (devkitPro portlibs, 3ds-curl), checked
  * against cacert.pem in the app's folder (the SD card folder carries it).
@@ -27,10 +32,16 @@
 #include "update_3ds.h"
 
 #ifndef RECVX_VERSION
-#define RECVX_VERSION "0.2.0"
+#define RECVX_VERSION "0.3.0"
 #endif
 #ifndef RECVX_UPDATE_REPO
 #define RECVX_UPDATE_REPO "yaboimanguy-a11y/recvx-3ds"
+#endif
+/* the release asset the HOME Menu app (CIA) installs */
+#ifdef RECVX_O3DS
+#define RECVX_CIA_ASSET "recvx_o3ds.cia"
+#else
+#define RECVX_CIA_ASSET "recvx.cia"
 #endif
 
 const char *update_version(void) { return RECVX_VERSION; }
@@ -42,8 +53,8 @@ static char msg[96];
 static int msg_serial, msg_seen = -1;
 static Thread thr;
 static char dir[256];
-static char tag[32], zip_url[512];
-static int want_install;
+static char tag[32], zip_url[512];   /* zip_url: the .zip, or the .cia for the CIA */
+static int want_install, use_cia;
 
 static void set(int st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void set(int st, const char *fmt, ...)
@@ -140,7 +151,7 @@ static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut,
     return 0;
 }
 
-static int get(const char *url, Buf *b, int progress)
+static int get(const char *url, size_t (*write)(char *, size_t, size_t, void *), void *wdata, int progress)
 {
     char ca[300];
     struct stat st;
@@ -157,8 +168,8 @@ static int get(const char *url, Buf *b, int progress)
     curl_easy_setopt(c, CURLOPT_USERAGENT, "recvx-3ds-updater");
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CAINFO, ca);
-    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, b);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, wdata);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
@@ -228,21 +239,28 @@ static void do_check(void)
     char url[512];
     int r;
     set(UPD_BUSY, "Checking GitHub for updates ...");
-    r = get("https://api.github.com/repos/" RECVX_UPDATE_REPO "/releases/latest", &b, 0);
+    use_cia = !envIsHomebrew();
+    r = get("https://api.github.com/repos/" RECVX_UPDATE_REPO "/releases/latest", on_data, &b, 0);
     if (r == -2) { set(UPD_ERROR, "cacert.pem is missing from the app folder"); return; }
     if (r) { free(b.p); set(UPD_ERROR, "No release found yet (or no Wi-Fi)"); return; }
     p = (const char *)b.p;
     zip_url[0] = 0;
     if (json_str(p, "tag_name", tag, sizeof tag, NULL)) { free(b.p); set(UPD_ERROR, "No release found yet"); return; }
     q = p;
-    while (!json_str(q, "browser_download_url", url, sizeof url, &u)) {      /* the first .zip */
-        size_t l = strlen(url);
-        if (l > 4 && !strcmp(url + l - 4, ".zip") && !zip_url[0])
+    while (!json_str(q, "browser_download_url", url, sizeof url, &u)) {
+        size_t l = strlen(url), la = sizeof RECVX_CIA_ASSET;     /* with the '/' before it */
+        int pick;
+        if (use_cia)        /* the HOME Menu app: this build's .cia */
+            pick = l > la && url[l - la] == '/' && !strcmp(url + l - la + 1, RECVX_CIA_ASSET);
+        else                /* the .3dsx: the first .zip */
+            pick = l > 4 && !strcmp(url + l - 4, ".zip");
+        if (pick && !zip_url[0])
             snprintf(zip_url, sizeof zip_url, "%s", url);
         q = u;
     }
     free(b.p);
     if (vcmp(tag, RECVX_VERSION) <= 0) { set(UPD_UPTODATE, "Up to date (v%s, latest %s)", RECVX_VERSION, tag); return; }
+    if (!zip_url[0] && use_cia) { set(UPD_ERROR, "Release %s has no " RECVX_CIA_ASSET, tag); return; }
     if (!zip_url[0]) { set(UPD_ERROR, "Release %s has nothing to install", tag); return; }
     set(UPD_AVAILABLE, "Update %s available - tap to install", tag);
 }
@@ -322,12 +340,63 @@ static int install_zip(const uint8_t *z, size_t n, int *nfiles)
     return 0;
 }
 
+/* the CIA, written into AM's install handle as it arrives */
+typedef struct CiaOut { Handle h; u64 off; Result err; } CiaOut;
+
+static size_t on_cia(char *d, size_t sz, size_t nm, void *u)
+{
+    CiaOut *c = (CiaOut *)u;
+    size_t k = sz * nm, done = 0;
+    while (done < k) {
+        u32 n = (u32)(k - done > 0x40000 ? 0x40000 : k - done), w = 0;
+        Result r = FSFILE_Write(c->h, &w, c->off, d + done, n, 0);
+        if (R_FAILED(r) || w != n) {
+            c->err = R_FAILED(r) ? r : -1;
+            return 0;           /* stops the download */
+        }
+        c->off += w;
+        done += w;
+    }
+    return k;
+}
+
+static void do_install_cia(void)
+{
+    CiaOut c = { 0 };
+    Result r;
+    if (R_FAILED(r = amInit())) { set(UPD_ERROR, "Could not start the installer (AM %08lX)", (unsigned long)r); return; }
+    set(UPD_BUSY, "Downloading %s ...", tag);
+    if (R_FAILED(r = AM_StartCiaInstall(MEDIATYPE_SD, &c.h))) {
+        amExit();
+        set(UPD_ERROR, "Could not start the install (AM %08lX)", (unsigned long)r);
+        return;
+    }
+    if (get(zip_url, on_cia, &c, 1) || c.off == 0) {
+        AM_CancelCIAInstall(c.h);
+        amExit();
+        if (c.err)
+            set(UPD_ERROR, "Install failed (AM %08lX); try again", (unsigned long)c.err);
+        else
+            set(UPD_ERROR, "Download failed (is Wi-Fi on?)");
+        return;
+    }
+    set(UPD_BUSY, "Installing %s ...", tag);
+    r = AM_FinishCiaInstall(c.h);
+    amExit();
+    if (R_FAILED(r)) { set(UPD_ERROR, "Install failed (AM %08lX); try again", (unsigned long)r); return; }
+    set(UPD_DONE, "Installed %s: restart the game", tag);
+}
+
 static void do_install(void)
 {
     Buf b = { 0 };
     int nf = 0, r;
+    if (use_cia) {
+        do_install_cia();
+        return;
+    }
     set(UPD_BUSY, "Downloading %s ...", tag);
-    if (get(zip_url, &b, 1)) { free(b.p); set(UPD_ERROR, "Download failed (is Wi-Fi on?)"); return; }
+    if (get(zip_url, on_data, &b, 1)) { free(b.p); set(UPD_ERROR, "Download failed (is Wi-Fi on?)"); return; }
     set(UPD_BUSY, "Installing %s ...", tag);
     r = install_zip(b.p, b.n, &nf);
     free(b.p);

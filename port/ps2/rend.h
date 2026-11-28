@@ -42,6 +42,8 @@ typedef struct {
     uint8_t gouraud;
     uint8_t stereo;
     uint8_t mist;           /* the port's mist on this draw (the background is the mist colour) */         /* a 3D draw: shifted per eye with the 3D slider (2D stays on the screen) */
+    uint8_t stencil;        /* the shadow volumes (stencil buffer): 0 none, 1 count up, 2 count down,
+                             * 3 draw where the count is not 0, 4 set the count to 0 */
     int16_t sc_x0, sc_y0, sc_x1, sc_y1;   /* scissor, canvas pixels, inclusive */
 } RState;
 

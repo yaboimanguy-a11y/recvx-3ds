@@ -3,6 +3,8 @@
 #   cmake -S port -B build/port-3ds -G Ninja -DCMAKE_BUILD_TYPE=Release \
 #         -DCMAKE_TOOLCHAIN_FILE=$PWD/port/cmake/3ds-clang.cmake
 #   ninja -C build/port-3ds recvx_sdcard     (-> build/port-3ds/sdcard/3ds/recvx/)
+#   ninja -C build/port-3ds recvx_cia        (-> build/port-3ds/sdcard/recvx.cia,
+#                                               needs makerom + bannertool, below)
 #
 # The game's C (src/) is first copied through port/tools/hostify.py into
 # <build>/hostsrc with the source-level fixes a 32-bit host compiler needs;
@@ -19,6 +21,12 @@ project(recvx_port C ASM)
 option(RECVX_O3DS "build for the original 3DS / 2DS" OFF)
 if(RECVX_O3DS)
   add_compile_definitions(RECVX_O3DS=1)
+endif()
+# the Old 3DS CIA (its own build folder, build/port-o3ds-cia): the RSF asks
+# for 80 MB, so the GPU pools double (32 MB linear heap, 20 MB textures)
+option(RECVX_O3DS_BIG "Old 3DS build for the CIA (80 MB mode)" OFF)
+if(RECVX_O3DS AND RECVX_O3DS_BIG)
+  add_compile_definitions(RECVX_O3DS_BIG=1)
 endif()
 
 if(NOT RECVX_3DS)
@@ -108,10 +116,25 @@ set_source_files_properties("${HOSTSRC}/src/ps2/veronica/prog/njloop.c"
   PROPERTIES COMPILE_DEFINITIONS "main=recvx_ps2_main")
 
 # ---- the 3DS app -------------------------------------------------------------
+# HOME Menu art (original, drawn by port/tools/make_art.py): the icon for the
+# .3dsx and the CIA, the banner image and sound for the CIA
+set(RECVX_ART "${CMAKE_BINARY_DIR}/art")
+set(_art_flags "")
+if(RECVX_O3DS)
+  set(_art_flags --o3ds)
+endif()
+add_custom_command(
+  OUTPUT "${RECVX_ART}/icon.png" "${RECVX_ART}/banner.png" "${RECVX_ART}/banner.wav"
+  COMMAND ${Python3_EXECUTABLE} "${PORT_DIR}/tools/make_art.py" "${RECVX_ART}" ${_art_flags}
+  DEPENDS "${PORT_DIR}/tools/make_art.py"
+  COMMENT "make_art.py: icon and banner" VERBATIM)
+add_custom_target(recvx_art
+  DEPENDS "${RECVX_ART}/icon.png" "${RECVX_ART}/banner.png" "${RECVX_ART}/banner.wav")
+
 function(recvx_3dsx target title)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND "${RECVX_SMDHTOOL}" --create "${title}" "Native port - test build"
-            "recvx-port" "${DEVKITPRO}/libctru/default_icon.png" "${CMAKE_BINARY_DIR}/${target}.smdh"
+            "recvx-port" "${RECVX_ART}/icon.png" "${CMAKE_BINARY_DIR}/${target}.smdh"
     COMMAND "${RECVX_3DSXTOOL}" "$<TARGET_FILE:${target}>" "${CMAKE_BINARY_DIR}/${target}.3dsx"
             "--smdh=${CMAKE_BINARY_DIR}/${target}.smdh"
     COMMENT "3dsxtool: ${target}.3dsx" VERBATIM)
@@ -143,7 +166,7 @@ set_source_files_properties("${PORT_DIR}/render/3ds/rend_c3d.c" PROPERTIES COMPI
 # the in-app updater (update_3ds.c): this app's version, the GitHub
 # repository whose releases it installs, and libcurl + mbedTLS from the
 # devkitPro portlibs (dkp-pacman -S 3ds-curl)
-set(RECVX_VERSION "0.2.0" CACHE STRING "version of the 3DS app (compared with the release tags, v0.2.0)")
+set(RECVX_VERSION "0.3.0" CACHE STRING "version of the 3DS app (compared with the release tags, v0.3.0)")
 set(RECVX_UPDATE_REPO "yaboimanguy-a11y/recvx-3ds" CACHE STRING "GitHub owner/repo the updater installs releases from")
 set(_portlibs "${DEVKITPRO}/portlibs/3ds")
 set(RECVX_UPDATER_LIBS "")
@@ -160,13 +183,19 @@ else()
 endif()
 target_link_libraries(recvx PRIVATE recvx_game citro2d citro3d ${RECVX_UPDATER_LIBS} ctru m)
 target_link_options(recvx PRIVATE "-Wl,-Map=${CMAKE_BINARY_DIR}/recvx.map")
+add_dependencies(recvx recvx_art)
 if(RECVX_O3DS)
-  recvx_3dsx(recvx "Resident Evil CVX (Old 3DS)")
+  set(RECVX_TITLE "Resident Evil CVX (Old 3DS)")
   set(RECVX_SD_NAME recvx_o3ds.3dsx)
+  set(RECVX_CIA_NAME recvx_o3ds.cia)
+  set(RECVX_RSF "${PORT_DIR}/platform/3ds/recvx_o3ds.rsf")
 else()
-  recvx_3dsx(recvx "Resident Evil CVX")
+  set(RECVX_TITLE "Resident Evil CVX")
   set(RECVX_SD_NAME recvx.3dsx)
+  set(RECVX_CIA_NAME recvx.cia)
+  set(RECVX_RSF "${PORT_DIR}/platform/3ds/recvx.rsf")
 endif()
+recvx_3dsx(recvx "${RECVX_TITLE}")
 
 # ---- SD card folder ------------------------------------------------------
 # the updater checks GitHub's certificate against cacert.pem (a CA bundle)
@@ -180,3 +209,46 @@ add_custom_target(recvx_sdcard ALL
   COMMAND ${CMAKE_COMMAND} -E copy "${RECVX_CA_BUNDLE}" "${SD}/cacert.pem"
   DEPENDS recvx
   COMMENT "SD card folder: sdcard/3ds/recvx")
+
+# ---- HOME Menu app (CIA) -------------------------------------------------------
+# ninja recvx_cia -> sdcard/recvx.cia (sdcard/recvx_o3ds.cia in the Old 3DS
+# build); install it with FBI.  Not part of the default build: it needs
+# makerom (github.com/3DSGuy/Project_CTR, makerom/) and bannertool
+# (github.com/diasurgical/bannertool) built into build/tools/bin, then a
+# fresh cmake configure (they are looked up once):
+#   git clone --depth 1 https://github.com/3DSGuy/Project_CTR build/tools/src/Project_CTR
+#   git clone --depth 1 --recurse-submodules https://github.com/diasurgical/bannertool build/tools/src/bannertool
+#   # makerom 0.19 drops the minor title version (Project_CTR PR #173):
+#   sed -i '' -e 's/titleVersion\[VER_MAJOR\]/titleVersion[0]/g' \
+#     -e 's/titleVersion\[VER_MINOR\]/titleVersion[1]/g' \
+#     -e 's/titleVersion\[VER_MICRO\]/titleVersion[2]/g' \
+#     build/tools/src/Project_CTR/makerom/src/user_settings.c
+#   make -C build/tools/src/Project_CTR/makerom
+#   make -C build/tools/src/bannertool UNAME_M=x86_64   # its check rejects arm64; builds native
+#   mkdir -p build/tools/bin
+#   cp build/tools/src/Project_CTR/makerom/bin/makerom build/tools/src/bannertool/output/*/bannertool build/tools/bin/
+set(RECVX_TOOLS_DIR "${PORT_DIR}/../build/tools/bin" CACHE PATH "folder with makerom and bannertool (for recvx_cia)")
+find_program(RECVX_MAKEROM makerom HINTS "${RECVX_TOOLS_DIR}")
+find_program(RECVX_BANNERTOOL bannertool HINTS "${RECVX_TOOLS_DIR}")
+if(NOT RECVX_MAKEROM OR NOT RECVX_BANNERTOOL)
+  message(STATUS "makerom/bannertool not found in ${RECVX_TOOLS_DIR}: recvx_cia will not build")
+endif()
+# the CIA's title version is this app's version (the updater installs a newer one over it)
+string(REPLACE "." ";" _ver "${RECVX_VERSION}.0.0")
+list(GET _ver 0 _vmajor)
+list(GET _ver 1 _vminor)
+list(GET _ver 2 _vmicro)
+set(_cia "${CMAKE_BINARY_DIR}/sdcard/${RECVX_CIA_NAME}")
+add_custom_command(OUTPUT "${_cia}"
+  COMMAND "${RECVX_BANNERTOOL}" makebanner -i "${RECVX_ART}/banner.png" -a "${RECVX_ART}/banner.wav"
+          -o "${CMAKE_BINARY_DIR}/banner.bnr"
+  COMMAND "${RECVX_BANNERTOOL}" makesmdh -s "${RECVX_TITLE}" -l "Native port - test build"
+          -p "recvx-port" -i "${RECVX_ART}/icon.png" -o "${CMAKE_BINARY_DIR}/cia.smdh"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/sdcard"
+  COMMAND "${RECVX_MAKEROM}" -f cia -o "${_cia}" -target t -exefslogo -rsf "${RECVX_RSF}"
+          -elf "$<TARGET_FILE:recvx>" -icon "${CMAKE_BINARY_DIR}/cia.smdh"
+          -banner "${CMAKE_BINARY_DIR}/banner.bnr"
+          -major ${_vmajor} -minor ${_vminor} -micro ${_vmicro}
+  DEPENDS recvx "${RECVX_RSF}" "${RECVX_ART}/icon.png" "${RECVX_ART}/banner.png" "${RECVX_ART}/banner.wav"
+  COMMENT "makerom: sdcard/${RECVX_CIA_NAME}" VERBATIM)
+add_custom_target(recvx_cia DEPENDS "${_cia}")
