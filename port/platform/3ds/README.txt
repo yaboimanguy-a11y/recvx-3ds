@@ -1,7 +1,7 @@
 Resident Evil Code: Veronica X - native port, New Nintendo 3DS
 ==============================================================
 
-Version 0.3.1.  New 3DS / New 3DS XL / New 2DS XL only.
+Version 0.3.2.  New 3DS / New 3DS XL / New 2DS XL only.
 
 1. Put your own dump of the US PS2 disc (SLUS-20184) in this folder
    as a .iso (any file name), next to recvx.3dsx.
@@ -16,6 +16,8 @@ Or install it on the HOME Menu (recvx.cia, needs custom firmware with FBI):
    b. Copy recvx.cia anywhere on the SD card (e.g. /cias/recvx.cia).
    c. In FBI: SD -> the folder -> recvx.cia -> Install and delete CIA (or
       Install CIA).  The game then has its own icon on the HOME Menu.
+   Or skip b and c: in FBI, Remote Install -> Scan QR Code, and scan the
+   QR code on the release page.  It always downloads the newest recvx.cia.
    "Check for updates" in the HOME Menu app downloads the new recvx.cia
    and installs it over itself: restart the game afterwards.  To remove
    it: System Settings -> Data Management -> Nintendo 3DS -> Software.
