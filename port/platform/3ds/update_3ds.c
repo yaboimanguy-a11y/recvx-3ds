@@ -340,48 +340,50 @@ static int install_zip(const uint8_t *z, size_t n, int *nfiles)
     return 0;
 }
 
-/* the CIA, written into AM's install handle as it arrives */
-typedef struct CiaOut { Handle h; u64 off; Result err; } CiaOut;
-
-static size_t on_cia(char *d, size_t sz, size_t nm, void *u)
-{
-    CiaOut *c = (CiaOut *)u;
-    size_t k = sz * nm, done = 0;
-    while (done < k) {
-        u32 n = (u32)(k - done > 0x40000 ? 0x40000 : k - done), w = 0;
-        Result r = FSFILE_Write(c->h, &w, c->off, d + done, n, 0);
-        if (R_FAILED(r) || w != n) {
-            c->err = R_FAILED(r) ? r : -1;
-            return 0;           /* stops the download */
-        }
-        c->off += w;
-        done += w;
-    }
-    return k;
-}
+/* the CIA: downloaded whole, then written into AM's install handle in
+ * 128 KB blocks (the last one shorter), as FBI does.  Writing it in the
+ * pieces the download arrives in failed with AM E0E083F2 (misaligned
+ * size): AM takes only some write sizes in the middle of a CIA */
+#define CIA_BLOCK 0x20000u
 
 static void do_install_cia(void)
 {
-    CiaOut c = { 0 };
+    Buf b = { 0 };
+    Handle h;
     Result r;
-    if (R_FAILED(r = amInit())) { set(UPD_ERROR, "Could not start the installer (AM %08lX)", (unsigned long)r); return; }
+    u64 off = 0;
     set(UPD_BUSY, "Downloading %s ...", tag);
-    if (R_FAILED(r = AM_StartCiaInstall(MEDIATYPE_SD, &c.h))) {
-        amExit();
-        set(UPD_ERROR, "Could not start the install (AM %08lX)", (unsigned long)r);
+    if (get(zip_url, on_data, &b, 1) || b.n == 0) {
+        free(b.p);
+        set(UPD_ERROR, "Download failed (is Wi-Fi on?)");
         return;
     }
-    if (get(zip_url, on_cia, &c, 1) || c.off == 0) {
-        AM_CancelCIAInstall(c.h);
-        amExit();
-        if (c.err)
-            set(UPD_ERROR, "Install failed (AM %08lX); try again", (unsigned long)c.err);
-        else
-            set(UPD_ERROR, "Download failed (is Wi-Fi on?)");
+    if (R_FAILED(r = amInit())) {
+        free(b.p);
+        set(UPD_ERROR, "Could not start the installer (AM %08lX)", (unsigned long)r);
         return;
     }
     set(UPD_BUSY, "Installing %s ...", tag);
-    r = AM_FinishCiaInstall(c.h);
+    if (R_FAILED(r = AM_StartCiaInstall(MEDIATYPE_SD, &h))) {
+        amExit();
+        free(b.p);
+        set(UPD_ERROR, "Could not start the install (AM %08lX)", (unsigned long)r);
+        return;
+    }
+    while (off < b.n) {
+        u32 n = (u32)(b.n - off > CIA_BLOCK ? CIA_BLOCK : b.n - off), w = 0;
+        r = FSFILE_Write(h, &w, off, b.p + off, n, 0);
+        if (R_FAILED(r) || w != n) {
+            AM_CancelCIAInstall(h);
+            amExit();
+            free(b.p);
+            set(UPD_ERROR, "Install failed (AM %08lX); try again", (unsigned long)(R_FAILED(r) ? r : -1));
+            return;
+        }
+        off += w;
+    }
+    free(b.p);
+    r = AM_FinishCiaInstall(h);
     amExit();
     if (R_FAILED(r)) { set(UPD_ERROR, "Install failed (AM %08lX); try again", (unsigned long)r); return; }
     set(UPD_DONE, "Installed %s: restart the game", tag);
