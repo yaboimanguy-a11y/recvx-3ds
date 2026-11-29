@@ -1498,6 +1498,36 @@ int gs_models_dropped(void)
     return 0;
 }
 
+/* a vertex the 3DS GPU must not get: a coordinate that is not a finite
+ * number (NaN, infinity) or absurdly far off.  The PS2 draws such a
+ * primitive as garbage; the 3DS GPU can stop on it (the whole game then
+ * crawls at one frame a second: a player's log, room 1-05, after a
+ * full-screen effect started).  Checked on the bits: -ffast-math would
+ * drop isfinite. */
+static u_int st_bad_prims;
+static inline int bad_f(float f, float lim)
+{
+    union { float f; u_int u; } c;
+    c.f = f;
+    if ((c.u & 0x7F800000u) == 0x7F800000u)
+        return 1;
+    return f > lim || f < -lim;
+}
+static int bad_prim(const RVert *v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (bad_f(v[i].x, 32768.0f) || bad_f(v[i].y, 32768.0f) || bad_f(v[i].z, 1.0e6f) ||
+            bad_f(v[i].w, 1.0e7f) || bad_f(v[i].u, 1.0e5f) || bad_f(v[i].v, 1.0e5f)) {
+            if (!st_bad_prims++)
+                plat_log("gs: a primitive with a bad coordinate left out (%f %f z %f w %f uv %f %f)\n",
+                         (double)v[i].x, (double)v[i].y, (double)v[i].z, (double)v[i].w, (double)v[i].u,
+                         (double)v[i].v);
+            return 1;
+        }
+    return 0;
+}
+
 /* ---- the characters' shadows ----------------------------------------------
  * The game draws them as modifier volumes (effect.c, ps2_dummy.c
  * Ps2ShadowMain0/Main1/Draw/End): per caster, the volume's front faces are
@@ -1796,7 +1826,8 @@ static void vertex_kick(u_int x, u_int y, u_int z, u_int f, int drawing)
                 gs.frame_open = 1;
             }
             rend_use_target(-1);
-            rend_draw(&s, rp, out, need);
+            if (!bad_prim(out, need))
+                rend_draw(&s, rp, out, need);
             gif_draws++;
         } else if (drawing && tgt == -2) {
             st.fb_reads++;
@@ -1888,7 +1919,8 @@ static void vertex_kick(u_int x, u_int y, u_int z, u_int f, int drawing)
                 unsigned tk = PUS();
                 int pv = prof_enter(PB_GSDRAW);
                 rend_use_target(tgt);
-                rend_draw(&s, rp, out, need);
+                if (!bad_prim(out, need))
+                    rend_draw(&s, rp, out, need);
                 prof_leave(pv);
                 prof_gifdraw_us += PUS() - tk;
             }
@@ -2750,6 +2782,9 @@ void gs_frame_end(void)
                 plat_log("[shadow] last 60 frames: volume faces %u up, %u down; shadows drawn %u (strength %u)\n",
                          st_sh_up, st_sh_down, st_sh_res, st_sh_fog);
             st_sh_up = st_sh_down = st_sh_res = 0;
+            if (st_bad_prims)
+                plat_log("[gs] primitives left out for a bad coordinate (last 60 frames): %u\n", st_bad_prims);
+            st_bad_prims = 0;
             plat_log("[time] per frame: image uploads %.1f ms, texture building %.1f ms, "
                      "GPU + present %.1f ms, waiting for vblank %.1f ms, the rest (game code) %.1f ms\n",
                      prof_upload_us / 60000.0f, prof_decode_us / 60000.0f, prof_gpu_us / 60000.0f,
