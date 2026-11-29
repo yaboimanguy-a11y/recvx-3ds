@@ -32,6 +32,10 @@ extern const unsigned int r2d_shbin_size;
 #else
 #define VRING_BYTES (2u << 20)
 #endif
+/* off-screen GPU targets: the shadow buffer, a room's own small picture
+ * (room 1-05: frame buffer 1DC), the copy of the screen for the game's
+ * render textures; 2 was too few in room 1-05 (the copy got none) */
+#define NTG 4
 #define NRING 3                 /* frame being recorded, frame being drawn, frame the GPU may still read */
 #define MAX_DEAD 1024
 
@@ -63,7 +67,7 @@ static struct {
     int bright;             /* present brightness level 0..5 */
     int vw, vh;             /* the drawing target's size (canvas: 640 x 480) */
     int cur_target;         /* -1: the canvas */
-    struct { int used; unsigned fbp; C3D_Tex tex; C3D_RenderTarget *rt; int handle, w, h; } tg[2];
+    struct { int used; unsigned fbp; C3D_Tex tex; C3D_RenderTarget *rt; int handle, w, h; } tg[NTG];
     float ssx, ssy;         /* GS pixels -> target pixels (targets can be smaller) */
     float sox;              /* x offset of the drawing area (the right eye's half) */
     int u_eye;
@@ -770,13 +774,13 @@ void rend_frame_begin(void)
 int rend_target_handle(unsigned fbp, int w, int *tex_w, int *tex_h)
 {
     int i, k = -1, tw = w <= 512 ? 512 : 1024;     /* the GS area it covers */
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < NTG; i++)
         if (R.tg[i].used && R.tg[i].fbp == fbp) {
             *tex_w = R.tg[i].w;
             *tex_h = R.tg[i].h;
             return R.tg[i].handle;
         }
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < NTG; i++)
         if (!R.tg[i].used) {
             k = i;
             break;
@@ -835,7 +839,7 @@ void rend_use_target(int handle)
     int i, k = -1;
     if (!R.in_frame)
         rend_frame_begin();
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < NTG; i++)
         if (R.tg[i].used && R.tg[i].handle == handle)
             k = i;
     if (handle >= 0 && k < 0)
