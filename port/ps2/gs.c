@@ -778,8 +778,35 @@ static void upload_done(u_int n, u_int s1, u_int s2)
     upc[slot].gen = gen_counter;     /* every page written so far is older */
 }
 
+/* ---- the game's render textures --------------------------------------------
+ * A few effects (the full-screen warp, gm_flg 0x100; the small screens,
+ * 0x200; the game over) draw the scene, read the frame back from GS memory
+ * into a texture (StoreRenderTex: sceGsExecStoreImage of 512 x 512 at the
+ * frame buffer's start), clear the screen and draw that texture.  This port
+ * draws on the GPU, so GS memory never holds the scene: the read-back gave
+ * stale memory, a screen of one colour (red).  Instead the read-back copies
+ * the canvas into a GPU target, and the upload of that buffer to GS memory
+ * (Ps2TexLoad, by DMA reference from it) ties the target to the address it
+ * goes to, so draws with it sample the copy (tex_target). */
+static const u_char *cap_src;          /* where StoreRenderTex put the picture */
+static int cap_k = -1;                 /* its offs entry */
+#define CAP_BYTES (512u * 512u * 4u)
+#define CAP_FBP 0x1FFu                 /* the key of its GPU target (no real buffer) */
+
+static void render_tex_bind(u_int dbp);
+
 /* a whole upload in one piece (n words): skipped when unchanged */
+static void trx_whole_(const u_int *d, u_int n);
 static void trx_whole(const u_int *d, u_int n)
+{
+    int cap = cap_k >= 0 && cap_src && (const u_char *)d >= cap_src && (const u_char *)d < cap_src + CAP_BYTES &&
+              ((const u_char *)d == cap_src || (gs.t_sx == 0 && gs.t_sy == 0)) && bpp_of(gs.t_psm) == 32;
+    u_int dbp = gs.t_dbp;
+    trx_whole_(d, n);
+    if (cap)
+        render_tex_bind(dbp);
+}
+static void trx_whole_(const u_int *d, u_int n)
 {
     u_int s1, s2;
     if (fb_dest(gs.t_dbp, gs.t_psm)) {
@@ -1351,6 +1378,7 @@ static int texture_for(u_long tex0, int *w_out, int *h_out)
 /* ---- primitives ------------------------------------------------------------- */
 static int prim_type(void) { return F(gs.prim, 0, 3); }
 
+static int tex_target(u_long tex0);
 static void state_for(RState *s, u_long prim, int *fst_out, int *tme_out, int *tw, int *th)
 {
     int ctxt = F(prim, 9, 1);
@@ -1361,7 +1389,11 @@ static void state_for(RState *s, u_long prim, int *fst_out, int *tme_out, int *t
     s->tex = -1;
     *tw = *th = 1;
     if (tme) {
-        s->tex = texture_for(tex0, tw, th);
+        if (tex_target(tex0) >= 0) {           /* a GPU target: nothing to decode */
+            *tw = 1 << F(tex0, 26, 4);
+            *th = 1 << F(tex0, 30, 4);
+        } else
+            s->tex = texture_for(tex0, tw, th);
         s->tfx = F(tex0, 35, 2);
         s->tcc = F(tex0, 34, 1);
         s->linear = F(c->tex1, 5, 1);
@@ -2544,6 +2576,60 @@ int sceGsExecLoadImage(sceGsLoadImage *lp, u_long128 *src)
     return 0;
 }
 
+/* the render texture's picture went to GS memory at dbp: draws that read
+ * it sample the GPU copy */
+static void render_tex_bind(u_int dbp)
+{
+    static int told;
+    offs[cap_k].tbp = dbp;
+    offs[cap_k].gen = ++gen_counter;        /* newer than the pages it just wrote */
+    if (!told++)
+        plat_log("gs: render texture uploaded to %04X: drawn from the GPU copy\n", dbp);
+}
+
+/* the canvas so far into the render texture's GPU target */
+static void render_tex_capture(const u_char *dst, int x, int w, int h)
+{
+    RState s;
+    RVert v[2];
+    int handle, ch = rend_canvas_handle();
+    if (cap_k < 0) {
+        if (offs_n == 4 || ch < 0)
+            return;
+        cap_k = (int)offs_n++;
+        memset(&offs[cap_k], 0, sizeof offs[cap_k]);
+        offs[cap_k].handle = rend_target_handle(CAP_FBP, 512, &offs[cap_k].tw, &offs[cap_k].th);
+        plat_log("gs: render texture (StoreRenderTex): %s\n",
+                 offs[cap_k].handle >= 0 ? "a GPU copy of the screen" : "no target left");
+    }
+    handle = offs[cap_k].handle;
+    cap_src = dst;
+    offs[cap_k].tbp = ~0u;                    /* until its upload says where it goes */
+    if (handle < 0)
+        return;
+    if (!gs.frame_open) {
+        rend_frame_begin();
+        gs.frame_open = 1;
+    }
+    memset(&s, 0, sizeof s);
+    memset(v, 0, sizeof v);
+    s.tex = ch;
+    s.clamp_s = s.clamp_t = 1;
+    s.sc_x1 = 1023;
+    s.sc_y1 = 1023;
+    /* GS (x, y) on the canvas texture: u = x / 1024, v = (480 - y) / 512 */
+    v[0].x = 0.0f;           v[0].y = 0.0f;
+    v[1].x = (float)w;       v[1].y = (float)h;
+    v[0].u = (float)x / 1024.0f;           v[0].v = 480.0f / 512.0f;
+    v[1].u = (float)(x + w) / 1024.0f;     v[1].v = (480.0f - (float)h) / 512.0f;
+    v[0].w = v[1].w = 1.0f;
+    v[0].fog = v[1].fog = 1.0f;
+    v[0].rgba = v[1].rgba = 0x80808080u;
+    rend_use_target(handle);
+    rend_draw(&s, RPRIM_SPRITE, v, 2);
+    rend_use_target(-1);
+}
+
 int sceGsSetDefStoreImage(sceGsStoreImage *sp, short sbp, short sbw, short spsm, short x, short y, short w, short h)
 {
     memset(sp, 0, sizeof *sp);
@@ -2559,6 +2645,12 @@ int sceGsExecStoreImage(sceGsStoreImage *sp, u_long128 *dst)
     u_int sx = F(sp->trxpos, 0, 11), sy = F(sp->trxpos, 16, 11);
     u_int w = F(sp->trxreg, 0, 12), h = F(sp->trxreg, 32, 12), x, y;
     u_int *d = (u_int *)dst;
+    if (psm == SCE_GS_PSMCT32 && sbp == main_fbp * 32u) {
+        /* the frame read back (StoreRenderTex): a copy of the canvas */
+        if (sy == 0 && !g_skip_draw)
+            render_tex_capture((const u_char *)dst, (int)sx, (int)(w < 512 ? 512 : w), 512);
+        return 0;
+    }
     mat_all();
     if (bpp_of(psm) != 32)
         return 0;

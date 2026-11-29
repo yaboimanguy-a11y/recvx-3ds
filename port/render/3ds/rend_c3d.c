@@ -811,6 +811,24 @@ int rend_target_handle(unsigned fbp, int w, int *tex_w, int *tex_h)
     return i;
 }
 
+int rend_canvas_handle(void)
+{
+    static int h = -1;
+    int i;
+    if (h >= 0)
+        return h;
+    for (i = 0; i < MAX_TEX; i++)
+        if (!R.tex[i].t)
+            break;
+    if (i == MAX_TEX)
+        return -1;
+    R.tex[i].t = &R.canvas;          /* never freed */
+    R.tex[i].su = R.tex[i].sv = 1.0f;
+    R.tex[i].fresh = 0;
+    h = i;
+    return h;
+}
+
 /* the following draws go into a target (its texture handle) or the canvas (-1) */
 void rend_use_target(int handle)
 {
@@ -888,8 +906,12 @@ static void replay(int eye, int stereo)
         /* the GPU state only when it changes (most batches in a row share
          * blending, tests and texture stages) */
         if (!last || c->tex != last->tex || c->su != last->su || c->sv != last->sv ||
-            memcmp(&c->s, &last->s, sizeof c->s) != 0)
-            apply_state(&c->s, c->tex, c->su, c->sv);
+            memcmp(&c->s, &last->s, sizeof c->s) != 0) {
+            /* a copy of the canvas (a render texture): with the 3D
+             * slider up the eye's picture is at half size */
+            float h = c->tex == &R.canvas && stereo ? 0.5f : 1.0f;
+            apply_state(&c->s, c->tex, c->su * h, c->sv * h);
+        }
         last = c;
         bi = C3D_GetBufInfo();
         BufInfo_Init(bi);

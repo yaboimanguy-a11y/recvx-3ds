@@ -80,6 +80,9 @@ int rend_mem_low(void);                /* little GPU texture memory left */
  * Sampling a target: u = x / tex_w, v = 1 - y / tex_h. */
 int rend_target_handle(unsigned fbp, int w, int *tex_w, int *tex_h);
 void rend_use_target(int handle);
+/* the screen (the canvas) as a texture handle, to copy what is drawn so
+ * far into a target (the game's render textures: StoreRenderTex) */
+int rend_canvas_handle(void);
 
 /* the models' fast path (port/ps2/vu_strip.c -> gs.c): the GS state for a
  * batch of model triangles, worked out once (gs_tris_begin), and how each

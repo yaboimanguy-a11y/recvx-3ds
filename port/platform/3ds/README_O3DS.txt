@@ -1,7 +1,7 @@
 Resident Evil Code: Veronica X - native port, original 3DS build
 ================================================================
 
-Version 0.3.0, for the original 3DS, 3DS XL and 2DS.  EXPERIMENTAL: expect
+Version 0.3.1, for the original 3DS, 3DS XL and 2DS.  EXPERIMENTAL: expect
 slow motion.  On a New 3DS, use the regular release: it runs far better.
 
 1. Put your own dump of the US PS2 disc (SLUS-20184) in this folder as a
