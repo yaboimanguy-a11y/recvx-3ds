@@ -39,6 +39,8 @@ UiSettings g_ui = { 1, 0, 0, 0, 0 };    /* frame skip on: it cannot keep up with
 UiSettings g_ui = { 2, 0, 0, 0, 1 };
 #endif
 static char app_dir[128];
+UiDebug g_dbg = { 0, 1, 5, 0 };
+static int debug_open;           /* the debug menu, inside the settings */
 
 /* ---------------- settings.txt ---------------- */
 static void settings_load(void)
@@ -199,9 +201,14 @@ static void draw_hud(void)
 
 /* ---------------- settings screen ---------------- */
 #define SET_Y0 (HEAD_H + 4.f)
-#define SET_ROW 20.f
-#define SET_H 18.f
-enum { SET_SAVE, SET_LOAD, SET_SKIP, SET_PICTURE, SET_DOORS, SET_SHADOWS, SET_LOG, SET_UPDATE, SET_N };
+#define SET_ROW 18.f
+#define SET_H 16.f
+/* the debug menu row only in a build made with -DRECVX_DEBUG_MENU=ON */
+enum { SET_SAVE, SET_LOAD, SET_SKIP, SET_PICTURE, SET_DOORS, SET_SHADOWS, SET_LOG, SET_UPDATE,
+#ifdef RECVX_DEBUG_MENU
+       SET_WARP,
+#endif
+       SET_N };
 
 static void set_row(int i, const char *label, const char *value, u32 vcol)
 {
@@ -215,7 +222,7 @@ static void set_row(int i, const char *label, const char *value, u32 vcol)
 static char msg_line[64];
 static volatile int msg_frames;
 
-void ui_close_settings(void) { settings_open = 0; }
+void ui_close_settings(void) { settings_open = 0; debug_open = 0; }
 
 void ui_message(const char *s)
 {
@@ -241,6 +248,9 @@ static void draw_settings(void)
     set_row(SET_SHADOWS, "Shadows", g_ui.shadows ? "ON" : "OFF", g_ui.shadows ? on : off);
     set_row(SET_LOG, "Logging (recvx_log.txt)", g_ui.logging ? "ON" : "OFF", g_ui.logging ? on : off);
     set_row(SET_UPDATE, "Check for updates", ub, st == UPD_AVAILABLE ? c_red : blue);
+#ifdef RECVX_DEBUG_MENU
+    set_row(SET_WARP, "Debug menu (testing)", "Open", c_red);
+#endif
     {
         float y = SET_Y0 + SET_N * SET_ROW + 1;
         u32 lc = st == UPD_ERROR ? c_red : st == UPD_DONE || st == UPD_AVAILABLE ? c_gold : c_dim;
@@ -251,6 +261,83 @@ static void draw_settings(void)
             text(line, 14, y, 0.38f, lc, 0);
         }
     }
+}
+
+/* ---------------- the debug menu ---------------- */
+enum { DBG_NOCLIP, DBG_STAGE, DBG_ROOM, DBG_POS, DBG_GO, DBG_BACK, DBG_N };
+#define DBG_ROW 24.f
+#define DBG_H 21.f
+#define PM_W 30.f                       /* the - and + boxes */
+
+static void dbg_row(int i, const char *label, const char *value, u32 vcol, int pm)
+{
+    float y = SET_Y0 + i * DBG_ROW, vw = text_w(value, 0.44f) + 16, x1 = W - 16;
+    C2D_DrawRectSolid(8, y, Z, W - 16, DBG_H, RGBA(255, 255, 255, 22));
+    text(label, 18, y + 2, 0.46f, c_white, 0);
+    if (pm) {                           /* [-] value [+] */
+        C2D_DrawRectSolid(x1 - PM_W, y + 2, Z, PM_W, DBG_H - 4, RGB(70, 80, 140));
+        text("+", x1 - PM_W / 2 - text_w("+", 0.5f) / 2, y + 1, 0.5f, c_white, 0);
+        x1 -= PM_W + 4;
+    }
+    C2D_DrawRectSolid(x1 - vw, y + 2, Z, vw, DBG_H - 4, vcol);
+    text(value, x1 - vw / 2 - text_w(value, 0.44f) / 2, y + 2, 0.44f, c_white, 0);
+    if (pm) {
+        x1 -= vw + 4;
+        C2D_DrawRectSolid(x1 - PM_W, y + 2, Z, PM_W, DBG_H - 4, RGB(70, 80, 140));
+        text("-", x1 - PM_W / 2 - text_w("-", 0.5f) / 2, y + 1, 0.5f, c_white, 0);
+    }
+}
+
+static void draw_debug(void)
+{
+    u32 on = RGB(60, 150, 90), off = RGB(90, 90, 110), blue = RGB(70, 80, 140);
+    char v[32];
+    draw_header("Debug menu");
+    dbg_row(DBG_NOCLIP, "Noclip (D-pad up/down, B fast)", g_dbg.noclip ? "ON" : "OFF", g_dbg.noclip ? on : off, 0);
+    snprintf(v, sizeof v, "%d", g_dbg.stage);
+    dbg_row(DBG_STAGE, "Stage", v, blue, 1);
+    snprintf(v, sizeof v, "%02d", g_dbg.room);
+    dbg_row(DBG_ROOM, "Room", v, blue, 1);
+    snprintf(v, sizeof v, "%d", g_dbg.pos);
+    dbg_row(DBG_POS, "Entry point", v, blue, 1);
+    snprintf(v, sizeof v, "Go to %d-%02d", g_dbg.stage, g_dbg.room);
+    dbg_row(DBG_GO, "Jump to that room", v, c_red, 0);
+    dbg_row(DBG_BACK, "Back to settings", "Back", blue, 0);
+    {
+        float y = SET_Y0 + DBG_N * DBG_ROW + 1;
+        if (msg_frames > 0) {
+            msg_frames--;
+            text(msg_line, 14, y, 0.38f, c_gold, 0);
+        } else {
+            text("A room that does not exist can crash the game.", 14, y, 0.36f, c_dim, 0);
+        }
+    }
+}
+
+/* a touch on the debug menu: UI_WARP to jump */
+static int debug_touch(int x, int y)
+{
+    int i = (int)((y - SET_Y0) / DBG_ROW), d = 0, *val = NULL, lo = 0, hi = 0;
+    if (y < SET_Y0 || i >= DBG_N || y > SET_Y0 + i * DBG_ROW + DBG_H)
+        return UI_NONE;
+    switch (i) {
+    case DBG_NOCLIP: g_dbg.noclip = !g_dbg.noclip; return UI_NONE;
+    case DBG_GO: return UI_WARP;
+    case DBG_BACK: debug_open = 0; return UI_NONE;
+    case DBG_STAGE: val = &g_dbg.stage; hi = 9; break;
+    case DBG_ROOM: val = &g_dbg.room; hi = 63; break;
+    case DBG_POS: val = &g_dbg.pos; hi = 15; break;
+    }
+    if (x >= W - 16 - PM_W)
+        d = 1;                          /* + (the right edge) */
+    else if (x >= W / 2)
+        d = -1;                         /* - (left of the value) */
+    if (val && d) {
+        *val += d;
+        if (*val < lo) *val = hi;
+        if (*val > hi) *val = lo;
+    }
+    return UI_NONE;
 }
 
 /* ---------------- the radar's shapes ---------------- */
@@ -332,7 +419,10 @@ void ui_render(void)
     C2D_SceneBegin(bottom);
     if (settings_open) {
         C2D_DrawRectangle(0, 0, 0.1f, W, 240, c_bg0, c_bg0, c_bg1, c_bg1);
-        draw_settings();
+        if (debug_open)
+            draw_debug();
+        else
+            draw_settings();
     } else if (dradar_on) {
         C2D_DrawRectangle(0, 0, 0.1f, W, FOOT_Y, c_bg1, c_bg1, c_bg1, c_bg1);
         draw_radar();
@@ -355,6 +445,7 @@ int ui_touch(int x, int y)
     if (y >= FOOT_Y) {
         if (x < GEAR_W) {
             settings_open = !settings_open;
+            debug_open = 0;
         } else if (!settings_open) {
             int b = (int)((x - FB_X0) / FB_W);
             if (b >= 0 && b < 3)
@@ -364,6 +455,8 @@ int ui_touch(int x, int y)
         }
         return UI_NONE;
     }
+    if (settings_open && debug_open)
+        return debug_touch(x, y);
     if (settings_open) {
         int i = (int)((y - SET_Y0) / SET_ROW);
         if (y < SET_Y0 || i >= SET_N || y > SET_Y0 + i * SET_ROW + SET_H)
@@ -372,6 +465,16 @@ int ui_touch(int x, int y)
             return UI_SAVE;
         if (i == SET_LOAD)
             return UI_LOAD;
+#ifdef RECVX_DEBUG_MENU
+        if (i == SET_WARP) {
+            debug_open = 1;
+            if (dhud.valid) {       /* start from the room you are in */
+                g_dbg.stage = dhud.stage;
+                g_dbg.room = dhud.room;
+            }
+            return UI_NONE;
+        }
+#endif
         if (i == SET_UPDATE) {
             int st = update_state(NULL, 0, NULL);
             if (st == UPD_AVAILABLE)

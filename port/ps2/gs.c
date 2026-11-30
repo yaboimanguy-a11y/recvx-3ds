@@ -792,6 +792,10 @@ static const u_char *cap_src;          /* where StoreRenderTex put the picture *
 static int cap_k = -1;                 /* its offs entry */
 #define CAP_BYTES (512u * 512u * 4u)
 #define CAP_FBP 0x1FFu                 /* the key of its GPU target (no real buffer) */
+#define CAP_TAG0 0x58564352u            /* "RCVX" */
+#define CAP_TAG1 0x50414350u            /* "PCAP" */
+static u_int cap_serial = 0x1234u;
+static u_int cap_frame = ~0u;          /* the frame the screen was copied in */
 
 static void render_tex_bind(u_int dbp);
 
@@ -799,8 +803,11 @@ static void render_tex_bind(u_int dbp);
 static void trx_whole_(const u_int *d, u_int n);
 static void trx_whole(const u_int *d, u_int n)
 {
-    int cap = cap_k >= 0 && cap_src && (const u_char *)d >= cap_src && (const u_char *)d < cap_src + CAP_BYTES &&
-              ((const u_char *)d == cap_src || (gs.t_sx == 0 && gs.t_sy == 0)) && bpp_of(gs.t_psm) == 32;
+    /* the render texture's upload: from where StoreRenderTex put it, or a
+     * copy of it elsewhere (the tag render_tex_capture wrote at its start) */
+    int cap = cap_k >= 0 && bpp_of(gs.t_psm) == 32 && gs.t_sx == 0 && gs.t_sy == 0 &&
+              ((cap_src && (const u_char *)d == cap_src) ||
+               (n >= 4 && d[0] == CAP_TAG0 && d[1] == CAP_TAG1 && d[2] == cap_serial && d[3] == ~cap_serial));
     u_int dbp = gs.t_dbp;
     trx_whole_(d, n);
     if (cap)
@@ -1528,6 +1535,76 @@ static int bad_prim(const RVert *v, int n)
     return 0;
 }
 
+/* The game's full-screen warp (bhDrawFullScreenRenderTexture: the scene,
+ * StoreRenderTex, Ps2ScreenClear, the copy drawn back as waving strips).
+ * The copy of the canvas into a GPU target came out black on the 3DS (the
+ * strips sampled it at the right places: a player's log, room 1-05 after
+ * the gun wall), so the warp is left out: in the frame of the copy, the
+ * screen clear and the strips are not drawn, and the scene stays as it was
+ * drawn.  1: this draw is one of those */
+static int warp_draw(const Ctx *c, u_long prim, int rp, int tgt, int need)
+{
+    static u_int told;
+    int is;
+    if (tgt != -1)
+        return 0;
+    if (F(prim, 4, 1)) {                                /* the strips: they read the copy */
+        is = cap_k >= 0 && tex_target(c->tex0) == cap_k;
+    } else {                                            /* Ps2ScreenClear: a black sprite over the screen */
+        float w = gs.vq[need - 1].x - gs.vq[0].x;
+        is = rp == RPRIM_SPRITE && (gs.vq[need - 1].rgba & 0xFFFFFFu) == 0 && (w > 500.0f || w < -500.0f);
+    }
+    if (is && !told++)
+        plat_log("gs: the full-screen warp effect is left out (the scene is shown as drawn)\n");
+    return is;
+}
+
+/* the frame copied into an off-screen buffer by a GS sprite that reads the
+ * frame buffer as a texture (PS2_Render_Tex_Sub: the small screens, room
+ * 1-05's wall monitor: the room drawn from another camera, copied at half
+ * size into frame buffer 1DC, then the screen cleared).  The GPU drew that
+ * picture on the canvas: the sprite samples the canvas instead (left out,
+ * the monitor stayed black, and the event in front of it was a black screen) */
+static void frame_copy(u_long prim, int tgt)
+{
+    RState s;
+    RVert out[2];
+    int fst, tme, tw, th, i, ch = rend_canvas_handle();
+    static int told;
+    if (ch < 0)
+        return;
+    state_for(&s, prim & ~(1ull << 4), &fst, &tme, &tw, &th);   /* untextured: no decode */
+    s.tex = ch;
+    s.tfx = 0;
+    s.tcc = 0;
+    s.abe = 0;
+    s.ate = 0;
+    s.zte = 0;
+    s.fge = 0;
+    s.mist = 0;
+    s.linear = 1;
+    s.clamp_s = s.clamp_t = 1;
+    for (i = 0; i < 2; i++) {
+        float tx, ty;
+        out[i] = gs.vq[i];
+        tx = out[i].u < 0.0f ? -out[i].u - 1.0f : out[i].u;    /* FST texels (marked negative) */
+        ty = out[i].v;
+        out[i].u = tx / 1024.0f;                                /* the canvas: 1024 x 512, */
+        out[i].v = (480.0f - ty) / 512.0f;                      /* GS row y at v = (480 - y) / 512 */
+        out[i].rgba = 0x80808080u;
+        out[i].w = 1.0f;
+    }
+    if (!gs.frame_open) {
+        rend_frame_begin();
+        gs.frame_open = 1;
+    }
+    rend_use_target(tgt);
+    rend_draw(&s, RPRIM_SPRITE, out, 2);
+    gif_draws++;
+    if (!told++)
+        plat_log("gs: the frame copied into an off-screen buffer (a small screen): drawn from the canvas\n");
+}
+
 /* ---- the characters' shadows ----------------------------------------------
  * The game draws them as modifier volumes (effect.c, ps2_dummy.c
  * Ps2ShadowMain0/Main1/Draw/End): per caster, the volume's front faces are
@@ -1829,6 +1906,11 @@ static void vertex_kick(u_int x, u_int y, u_int z, u_int f, int drawing)
             if (!bad_prim(out, need))
                 rend_draw(&s, rp, out, need);
             gif_draws++;
+        } else if (drawing && cap_frame == frame_no && warp_draw(c, prim, rp, tgt, need)) {
+            /* the game's full-screen warp: left out (warp_draw) */
+        } else if (drawing && !g_skip_draw && tgt >= 0 && rp == RPRIM_SPRITE && F(prim, 4, 1) && F(prim, 8, 1) &&
+                   F(c->tex0, 0, 14) == main_fbp * 32u && F(c->tex0, 20, 6) == SCE_GS_PSMCT32) {
+            frame_copy(prim, tgt);
         } else if (drawing && tgt == -2) {
             st.fb_reads++;
         } else if (drawing && F(prim, 4, 1) && tex_reads_frame(c->tex0)) {
@@ -1892,6 +1974,21 @@ static void vertex_kick(u_int x, u_int y, u_int z, u_int f, int drawing)
                 }
                 if (!s.gouraud)
                     out[i].rgba = gs.vq[need - 1].rgba;
+            }
+            if (rt >= 0 && rt == cap_k && plat_logging()) {
+                /* the render texture drawn (the warp): where and with
+                 * which part of the copy, the first few of an effect */
+                static u_int last_frame, n_logged;
+                if (frame_no > last_frame + 300)
+                    n_logged = 0;
+                last_frame = frame_no;
+                if (n_logged++ < 6)
+                    plat_log("  render texture drawn: type %d fst %d tex0 %08X%08X tw %d th %d tgt %d | "
+                             "(%.1f,%.1f uv %.3f,%.3f -> %.3f,%.3f) (%.1f,%.1f uv %.3f,%.3f -> %.3f,%.3f)\n",
+                             rp, fst, (u_int)(c->tex0 >> 32), (u_int)c->tex0, tw, th, tgt,
+                             gs.vq[0].x, gs.vq[0].y, gs.vq[0].u, gs.vq[0].v, out[0].u, out[0].v,
+                             gs.vq[need - 1].x, gs.vq[need - 1].y, gs.vq[need - 1].u, gs.vq[need - 1].v,
+                             out[need - 1].u, out[need - 1].v);
             }
             if (!gs.frame_open) {
                 rend_frame_begin();
@@ -2630,13 +2727,34 @@ static void render_tex_capture(const u_char *dst, int x, int w, int h)
             return;
         cap_k = (int)offs_n++;
         memset(&offs[cap_k], 0, sizeof offs[cap_k]);
+        offs[cap_k].tbp = ~0u;                /* until its upload says where it goes */
         offs[cap_k].handle = rend_target_handle(CAP_FBP, 512, &offs[cap_k].tw, &offs[cap_k].th);
         plat_log("gs: render texture (StoreRenderTex): %s\n",
                  offs[cap_k].handle >= 0 ? "a GPU copy of the screen" : "no target left");
     }
     handle = offs[cap_k].handle;
     cap_src = dst;
-    offs[cap_k].tbp = ~0u;                    /* until its upload says where it goes */
+    cap_frame = frame_no;
+    {
+        static u_int n_logged, last_frame;
+        if (frame_no > last_frame + 300)
+            n_logged = 0;
+        last_frame = frame_no;
+        if (n_logged++ < 3)
+            plat_log("  render texture copy: frame %u, canvas x %d w %d h %d, drawn before it this frame: %u prims, %u model tris, target %d\n",
+                     frame_no, x, w, h, st.prims, st.tris3d, handle);
+    }
+    /* the picture's first texels carry a tag, so its upload is known
+     * wherever the game copies it from (the GPU copy is what is drawn).
+     * The link to where it was last uploaded is kept: the game uploads it
+     * again only when it thinks it changed */
+    {
+        u_int *w = (u_int *)dst;
+        w[0] = CAP_TAG0;
+        w[1] = CAP_TAG1;
+        w[2] = cap_serial;
+        w[3] = ~cap_serial;
+    }
     if (handle < 0)
         return;
     if (!gs.frame_open) {

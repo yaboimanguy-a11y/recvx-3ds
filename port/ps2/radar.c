@@ -543,8 +543,67 @@ static void qs_save(void)
     }
 }
 
+/* TEST: a jump to a room (the settings' test row): the game's own room
+ * change (bhSetDoorDemo, as an event script does), entry position 0 */
+void bhSetDoorDemo(unsigned int attr, int stg_no, int rom_no, unsigned int pos_no, unsigned int dor_tp);
+static int warp_stage = -1, warp_room, warp_pos;
+void port_warp_request(int stage, int room, int pos)
+{
+    warp_stage = stage;
+    warp_room = room;
+    warp_pos = pos;
+}
+
+/* the debug menu's noclip: after the game moved the player (game.c, right
+ * after bhControlPlayer; hostify.py), the position is the port's own, moved
+ * along the facing by D-pad up / down (B faster): the game's walls and
+ * blocks push the player back, this position does not care.  Turning is
+ * the game's (D-pad left / right) */
+extern int plat_dbg_noclip(void);
+extern unsigned plat_dbg_keys(void);
+void port_debug_player(void)
+{
+    static int on;
+    static float x, z;
+    unsigned k;
+    float a, step = 0.0f;
+    if (!plp || !plat_dbg_noclip() || !port_player_has_control()) {
+        on = 0;
+        return;
+    }
+    if (!on) {
+        x = plp->px;
+        z = plp->pz;
+        on = 1;
+    }
+    k = plat_dbg_keys();
+    if (k & 1)
+        step = 1.0f;
+    else if (k & 2)
+        step = -1.0f;
+    if (k & 4)
+        step *= 3.0f;
+    a = (float)plp->ay * (6.2831853f / 65536.0f);
+    x += -sinf(a) * step;
+    z += -cosf(a) * step;
+    plp->px = plp->pxb = x;
+    plp->pz = plp->pzb = z;
+}
+
 void port_qs_service(void)
 {
+    if (warp_stage >= 0) {
+        char msg[48];
+        if (!port_player_has_control()) {
+            plat_qs_message("You can only jump rooms during play");
+        } else {
+            snprintf(msg, sizeof msg, "Going to room %d-%02d, entry %d", warp_stage, warp_room, warp_pos);
+            plat_qs_message(msg);
+            bhSetDoorDemo(0, warp_stage, warp_room, (unsigned)warp_pos, 0);
+        }
+        warp_stage = -1;
+        return;
+    }
     if (!qs_req)
         return;
     if (qs_req == 3) {

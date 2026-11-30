@@ -4,7 +4,7 @@
  * port/platform/3ds/update_3ds.c), for this app.
  *
  * A background thread (off the game's core) asks the GitHub API for the
- * latest release of RECVX_UPDATE_REPO, compares its tag (v0.3.4) with this
+ * latest release of RECVX_UPDATE_REPO, compares its tag (v0.3.5) with this
  * build's version and, when asked to install, downloads the release's .zip
  * and writes the files under 3ds/recvx/ in it over the ones in the app's
  * folder (each written as .new first, checked, then swapped in).  Nothing
@@ -32,7 +32,7 @@
 #include "update_3ds.h"
 
 #ifndef RECVX_VERSION
-#define RECVX_VERSION "0.3.4"
+#define RECVX_VERSION "0.3.5"
 #endif
 #ifndef RECVX_UPDATE_REPO
 #define RECVX_UPDATE_REPO "yaboimanguy-a11y/recvx-3ds"

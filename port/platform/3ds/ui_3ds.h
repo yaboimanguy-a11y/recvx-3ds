@@ -12,7 +12,14 @@ typedef struct UiSettings {
 } UiSettings;
 extern UiSettings g_ui;
 
-enum { UI_NONE, UI_SKIP, UI_PICTURE, UI_LOG, UI_ITEMS, UI_MAP, UI_TURN, UI_SAVE, UI_LOAD };
+/* the debug menu (Settings -> Debug menu): for testing, not saved */
+typedef struct UiDebug {
+    int noclip;       /* 1: walk through walls (D-pad up / down, B faster) */
+    int stage, room, pos;   /* the room "Go to room" jumps to, and its entry point */
+} UiDebug;
+extern UiDebug g_dbg;
+
+enum { UI_NONE, UI_SKIP, UI_PICTURE, UI_LOG, UI_ITEMS, UI_MAP, UI_TURN, UI_SAVE, UI_LOAD, UI_WARP };
 
 void ui_load_settings(const char *dir);   /* settings.txt; defaults where it has nothing */
 int ui_init(void);                        /* after C3D_Init */

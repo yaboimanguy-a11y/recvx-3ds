@@ -550,6 +550,16 @@ static void apply_state(const RState *s, C3D_Tex *tex, float su, float sv)
             C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
             C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_2);
         }
+        if (!s->tcc) {
+            /* TCC 0: the texture's alpha is not used, the vertex alpha is
+             * (GS: alpha = Af).  Decoded textures carry an opaque 0x80
+             * there anyway (same result); a GPU target (the copy of the
+             * screen the game's warp effect draws) carries whatever alpha
+             * the screen had, 0 or noise: the warp came out black or
+             * glitchy */
+            C3D_TexEnvSrc(env, C3D_Alpha, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+            C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+        }
     } else {
         C3D_TexBind(0, &R.white);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, R.u_uvscale, 1.f, 1.f, 0.f, 0.f);

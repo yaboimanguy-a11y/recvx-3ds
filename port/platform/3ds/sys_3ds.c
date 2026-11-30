@@ -33,6 +33,14 @@ void sys3ds_open_log(void)
 
 int plat_frame_skip(void) { return g_ui.frame_skip; }
 int plat_shadows(void) { return g_ui.shadows; }
+/* the debug menu's noclip (port/ps2/radar.c): on, and the keys it moves with
+ * (1 forward, 2 back, 4 fast) */
+int plat_dbg_noclip(void) { return g_dbg.noclip; }
+unsigned plat_dbg_keys(void)
+{
+    u32 k = hidKeysHeld();
+    return ((k & KEY_DUP) ? 1u : 0u) | ((k & KEY_DDOWN) ? 2u : 0u) | ((k & KEY_B) ? 4u : 0u);
+}
 int plat_logging(void) { return g_log != NULL; }
 int plat_widescreen(void) { return g_ui.stretch; }
 int plat_fast_doors(void) { return g_ui.fast_doors; }
@@ -49,7 +57,12 @@ int plat_qs_write(const void *p, unsigned n)
         remove(APP_DIR "/savestate.bin.new");
         return 0;
     }
-    remove(APP_DIR "/savestate.bin");
+    /* the state saved before stays as savestate.bak (rename it back to
+     * savestate.bin to load it again): one press of Save State no longer
+     * loses a state someone sent you */
+    remove(APP_DIR "/savestate.bak");
+    if (rename(APP_DIR "/savestate.bin", APP_DIR "/savestate.bak") != 0)
+        remove(APP_DIR "/savestate.bin");
     return rename(APP_DIR "/savestate.bin.new", APP_DIR "/savestate.bin") == 0;
 }
 
@@ -341,6 +354,9 @@ static void bright_touch(void)
         } else if (what == UI_PICTURE) {
             extern void port_aspect_refresh(void);
             port_aspect_refresh();          /* the wider (or 4:3) view at once */
+        } else if (what == UI_WARP) {
+            extern void port_warp_request(int stage, int room, int pos);
+            port_warp_request(g_dbg.stage, g_dbg.room, g_dbg.pos);     /* the debug menu's jump */
         } else if (what == UI_SAVE || what == UI_LOAD) {
             extern void port_qs_request(int load);
             port_qs_request(what == UI_LOAD);

@@ -158,6 +158,8 @@ FILE_FIXES = [
     # the door / stairs scene: the port's mist is off while it plays (gs.c)
     # Doors: Fast (settings): bhControlDoor takes spd_mde + 1 steps a frame
     ("door.c", "    dwP->spd_mde = DMO_SPD_1;\n    dwP->spd_mde = DMO_SPD_1;\n", "    { extern int port_door_speed(void); dwP->spd_mde = port_door_speed(); }\n"),
+    # the debug menu's noclip: the player's position after the game moved it (port/ps2/radar.c)
+    ("game.c", "        bhControlPlayer();\n", "        bhControlPlayer();\n        { extern void port_debug_player(void); port_debug_player(); }\n"),
     # Save State / Load State (settings): done between the game's tasks (port/ps2/radar.c)
     ("main.c", "    PS2_jikken(); \n", "    { extern void port_qs_service(void); port_qs_service(); }\n    PS2_jikken(); \n"),
     ("door.c", "void bhInitDoor()\n{\n", "void bhInitDoor()\n{\n    { extern int g_port_door; g_port_door = 1; }\n"),
