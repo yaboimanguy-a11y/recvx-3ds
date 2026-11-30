@@ -628,6 +628,23 @@ static void strip_tris(unsigned long long ulType, int n, int single)
  * vertex of every triangle five times on its way to the GPU. */
 static RGpuVtx gv[VC_N];
 static unsigned char gnz[VC_N];             /* faces away (single-sided strips) */
+/* a vertex the 3DS GPU must not get: nearer to the camera than the GS z
+ * range reaches (the PS2 never draws it as such), or a coordinate that is
+ * not finite or absurdly far off.  A cutscene with the camera right at a
+ * wall (room 1-05, pressing A on the wall) gave dozens a frame, one at
+ * screen y 13920 with a view depth of 0.2: the 3DS GPU stopped for good.
+ * Triangles with one are left out */
+static unsigned char gbad[VC_N];
+static int tmp_bad;
+static unsigned st_near_tris;
+static inline int vbad_f(float f, float lim)
+{
+    union { float f; unsigned u; } c;
+    c.f = f;
+    if ((c.u & 0x7F800000u) == 0x7F800000u)
+        return 1;
+    return f > lim || f < -lim;
+}
 static unsigned gv_stamp[VC_N], gv_gen;
 static unsigned short ri[STRIP_MAX];        /* one strip: vertex indices, UVs */
 static float ru[STRIP_MAX], rvv[STRIP_MAX];
@@ -652,7 +669,7 @@ static float mist_exp(float d, float x)
     return mist_tab[i] + (mist_tab[i + 1] - mist_tab[i]) * t;
 }
 
-static void gpu_vert(RGpuVtx *g, const VU1_STRIP_BUF *src, ColorFn cf, unsigned mode, const GsXf *xf)
+static int gpu_vert(RGpuVtx *g, const VU1_STRIP_BUF *src, ColorFn cf, unsigned mode, const GsXf *xf)
 {
     RVert r;
     float f;
@@ -670,6 +687,8 @@ static void gpu_vert(RGpuVtx *g, const VU1_STRIP_BUF *src, ColorFn cf, unsigned 
     if (xf->mist_d > 0.0f && r.w > xf->mist_start)
         f *= mist_exp(xf->mist_d, r.w - xf->mist_start);
     g->pad = f;
+    return (r.w > 0.0f && r.z > 65535.0f) || vbad_f(r.x, 32768.0f) || vbad_f(r.y, 32768.0f) ||
+           vbad_f(r.w, 1.0e7f) || vbad_f(r.z, 1.0e9f);
 }
 
 static const RGpuVtx *gpu_vert_of(unsigned idx, ColorFn cf, unsigned mode, const GsXf *xf)
@@ -678,14 +697,14 @@ static const RGpuVtx *gpu_vert_of(unsigned idx, ColorFn cf, unsigned mode, const
     static int t;
     if (idx < VC_N) {
         if (gv_stamp[idx] != gv_gen) {
-            gpu_vert(&gv[idx], &pNaCnkVerBufTop[idx], cf, mode, xf);
+            gbad[idx] = (unsigned char)gpu_vert(&gv[idx], &pNaCnkVerBufTop[idx], cf, mode, xf);
             gnz[idx] = pNaCnkVerBufTop[idx].fNz > 0.0f;
             gv_stamp[idx] = gv_gen;
         }
         return &gv[idx];
     }
     t = (t + 1) & 3;
-    gpu_vert(&tmp[t], &pNaCnkVerBufTop[idx], cf, mode, xf);
+    tmp_bad = gpu_vert(&tmp[t], &pNaCnkVerBufTop[idx], cf, mode, xf);
     return &tmp[t];
 }
 
@@ -698,20 +717,28 @@ static unsigned emit_strip(int k, int single, ColorFn cf, unsigned mode, const R
     if (k < 3)
         return 0;
     const RGpuVtx *a, *b, *c;
-    int za, zb, zc;
+    int za, zb, zc, ba, bb, bc;
     o = rend_tris_ptr(rs, (k - 2) * 3);
     if (!o)
         return 0;
     /* each triangle shares two vertices with the one before: carried on */
     a = gpu_vert_of(ri[0], cf, mode, xf);
     za = ri[0] < VC_N && gnz[ri[0]];
+    ba = ri[0] < VC_N ? gbad[ri[0]] : tmp_bad;
     b = gpu_vert_of(ri[1], cf, mode, xf);
     zb = ri[1] < VC_N && gnz[ri[1]];
-    for (i = 2; i < k; i++, a = b, za = zb, b = c, zb = zc) {
+    bb = ri[1] < VC_N ? gbad[ri[1]] : tmp_bad;
+    for (i = 2; i < k; i++, a = b, za = zb, ba = bb, b = c, zb = zc, bb = bc) {
         c = gpu_vert_of(ri[i], cf, mode, xf);
         zc = ri[i] < VC_N && gnz[ri[i]];
+        bc = ri[i] < VC_N ? gbad[ri[i]] : tmp_bad;
         if (single && za && zb && zc)
             continue;
+        if (ba | bb | bc) {                 /* nearer than the GS range, or not finite */
+            if (!st_near_tris++)
+                plat_log("vu: triangles nearer to the camera than the GS range are left out (the 3DS GPU stops on them)\n");
+            continue;
+        }
         o[0] = *a; o[0].u = ru[i - 2]; o[0].v = rvv[i - 2];
         o[1] = *b; o[1].u = ru[i - 1]; o[1].v = rvv[i - 1];
         o[2] = *c; o[2].u = ru[i]; o[2].v = rvv[i];

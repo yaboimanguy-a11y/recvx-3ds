@@ -1101,8 +1101,44 @@ void rend_wait_idle(void)
             break;
         svcSleepThread(1000000);
     }
-    if (ms == 1000)
+    if (ms == 1000) {
+        static int told;
         plat_log("renderer: the frame on its thread did not finish (closing?)\n");
+        extern int plat_logging(void);
+        if (told++ < 2 && plat_logging()) {
+            /* the GPU stopped on this frame (a player's freeze, room 1-05,
+             * pressing A on the wall): what it was given, and a full dump
+             * of the next frame's primitives (the same scene) */
+            extern volatile int g_dump_req;
+            int i, ntg = 0, nodd = 0, nbad = 0, last_tg = -2;
+            plat_log("renderer: stuck frame: %d draws, %u KB of vertices\n", J.ncmd, (unsigned)(J.vused >> 10));
+            for (i = 0; i < J.ncmd; i++) {
+                const Cmd *c = &J.cmds[i];
+                if (c->target != last_tg) {
+                    ntg++;
+                    last_tg = c->target;
+                }
+                if (c->n % 3)
+                    nodd++;
+                if (c->tex && (c->tex->width < 8 || c->tex->height < 8 || c->tex->width > 1024 ||
+                               c->tex->height > 1024 || !c->tex->data)) {
+                    if (nbad++ < 4)
+                        plat_log("renderer:   draw %d: texture %dx%d fmt %d data %p\n", i, c->tex->width,
+                                 c->tex->height, (int)c->tex->fmt, c->tex->data);
+                }
+            }
+            plat_log("renderer:   target switches %d, draws with a vertex count not a multiple of 3: %d, odd textures %d\n",
+                     ntg, nodd, nbad);
+            for (i = J.ncmd > 12 ? J.ncmd - 12 : 0; i < J.ncmd; i++) {
+                const Cmd *c = &J.cmds[i];
+                plat_log("renderer:   draw %d: target %d, %d vertices, tex %dx%d fmt %d %s, stencil %d zte %d ztst %d abe %d ate %d stereo %d\n",
+                         i, c->target, c->n, c->tex ? c->tex->width : 0, c->tex ? c->tex->height : 0,
+                         c->tex ? (int)c->tex->fmt : -1, c->tex == &R.canvas ? "(canvas)" : "",
+                         c->s.stencil, c->s.zte, c->s.ztst, c->s.abe, c->s.ate, c->s.stereo);
+            }
+            g_dump_req = 1;
+        }
+    }
     rbusy = 0;
 }
 
