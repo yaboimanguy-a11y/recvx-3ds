@@ -10,7 +10,6 @@ Every little bit helps me continue developing, improving, and sharing more proje
   <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Buy Me a Coffee at Ko-fi" />
 </a>
 
-
 > This fork adds a native **New Nintendo 3DS port**: see [`port/README.md`](port/README.md) and the [releases](https://github.com/yaboimanguy-a11y/recvx-3ds/releases). No game data is included. The port was written with substantial AI assistance and is separate from the decomp project; the original project's README follows.
 
 # recvx-decomp
