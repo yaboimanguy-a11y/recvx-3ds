@@ -86,3 +86,17 @@ Also be sure to check out these [neat patches for PCSX2](https://github.com/fmil
 ## Disclaimer
 
 recvx-decomp is licensed under **MIT License**, which allows for commercial use of the project's code. However, for commercializing ports of the game to modern platforms we still very much recommend contacting Capcom first for a proper publishing deal. 
+
+
+
+---
+
+### ☕ Support My Work
+
+If you enjoy my projects, find them useful, or simply want to support what I do, consider buying me a coffee!
+
+Every little bit helps me continue developing, improving, and sharing more projects with the community. It's greatly appreciated!
+
+<a href="https://ko-fi.com/braden3ds" target="_blank">
+  <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Buy Me a Coffee at Ko-fi" />
+</a>
