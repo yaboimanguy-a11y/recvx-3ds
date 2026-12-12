@@ -92,7 +92,9 @@ add_library(recvx_game STATIC ${GAME_SRCS}
   "${PORT_DIR}/ps2/gs.c"
   "${PORT_DIR}/ps2/trace.c"
   "${PORT_DIR}/ps2/diag.c"
-  "${PORT_DIR}/ps2/movie_stub.c"
+  "${PORT_DIR}/ps2/movie_pss.c"
+  "${PORT_DIR}/host/mpeg2_dec.c"
+  "${PORT_DIR}/host/pss_demux.c"
   "${PORT_DIR}/ps2/vu_strip.c"
   "${PORT_DIR}/ps2/radar.c"
   "${PORT_DIR}/ps2/adx_out.c"
@@ -171,7 +173,7 @@ set_source_files_properties("${PORT_DIR}/render/3ds/rend_c3d.c" PROPERTIES COMPI
 # the in-app updater (update_3ds.c): this app's version, the GitHub
 # repository whose releases it installs, and libcurl + mbedTLS from the
 # devkitPro portlibs (dkp-pacman -S 3ds-curl)
-set(RECVX_VERSION "0.3.6" CACHE STRING "version of the 3DS app (compared with the release tags, v0.3.6)")
+set(RECVX_VERSION "0.3.7" CACHE STRING "version of the 3DS app (compared with the release tags, v0.3.7)")
 set(RECVX_UPDATE_REPO "yaboimanguy-a11y/recvx-3ds" CACHE STRING "GitHub owner/repo the updater installs releases from")
 set(_portlibs "${DEVKITPRO}/portlibs/3ds")
 set(RECVX_UPDATER_LIBS "")

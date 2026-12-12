@@ -170,8 +170,8 @@ FILE_FIXES = [
     ("ps2_Vu1Strip.c", "void vu1DrawTriangleStripOpaqueSingle(unsigned long long ulType", "void vu1DrawTriangleStripOpaqueSingle_ps2(unsigned long long ulType"),
     ("ps2_Vu1Strip.c", "void vu1DrawTriangleStripOpaqueDouble(unsigned long long ulType", "void vu1DrawTriangleStripOpaqueDouble_ps2(unsigned long long ulType"),
     ("ps2_Vu1Strip.c", "void vu1DrawTriangleStripTransSingle(unsigned long long ulType", "void vu1DrawTriangleStripTransSingle_ps2(unsigned long long ulType"),
-    # movies are skipped (port/ps2/movie_stub.c): no decoder to run
-    ("ps2_sfd_mw.c", "void mwPlyExecServer(void)\n{\n", "void mwPlyExecServer(void)\n{\n    return;   /* port: movies skipped */\n"),
+    # movies are played by port/ps2/movie_pss.c: the game's libmpeg / IPU chain is not run
+    ("ps2_sfd_mw.c", "void mwPlyExecServer(void)\n{\n", "void port_movie_exec(void);\nvoid mwPlyExecServer(void)\n{\n    port_movie_exec();   /* port: movie_pss.c */\n    return;\n"),
     # the C library's index() (only printed), declared with other constness
     ("ps2_NaTextureFunction.c", "char* index(char*, int);", ""),
     # ADXT_StopWithoutLsc reaches into PS2RNA's IOP transfer objects; the
@@ -183,12 +183,15 @@ FILE_FIXES = [
      "    }\n    ADXCRS_Lock();\n    \n    ADXRNA_SetPlaySw(adxt->rna, 0);"),
     # sound effects: the port's synth (port/ps2/snd_synth.c) sees each request
     # and each bank download (the IOP driver itself is not emulated)
-    ("ps2_snddrv.c", "\nint SdrSeReq(int req, char vol, char pan, short pitch)\n{", "\nvoid snd_hook_se(int, int, int, int);\nvoid snd_hook_se_cancel(int);\nvoid snd_hook_se_chg(int, int, int, int);\nvoid snd_hook_se_allstop(void);\nvoid snd_hook_mvol(int);\nvoid snd_hook_bgm(int, int, int, int);\nvoid snd_hook_bgm_stop(int);\nvoid snd_hook_hd(int, int);\nvoid snd_hook_bd_done(int);\nvoid snd_hook_hd2(int, int);\nvoid snd_hook_bd_trans(int, int, int, int);\nvoid snd_hook_sq(int, int);\nint SdrSeReq(int req, char vol, char pan, short pitch)\n{\n    snd_hook_se(req, vol, pan, pitch);"),
+    ("ps2_snddrv.c", "\nint SdrSeReq(int req, char vol, char pan, short pitch)\n{", "\nvoid snd_hook_se(int, int, int, int);\nvoid snd_hook_se_cancel(int);\nvoid snd_hook_se_chg(int, int, int, int);\nvoid snd_hook_se_allstop(void);\nvoid snd_hook_mvol(int);\nvoid snd_hook_bgm(int, int, int, int);\nvoid snd_hook_bgm_stop(int);\nvoid snd_hook_bgm_chg(int, int, int, int);\nvoid snd_hook_rev(int, int, int);\nvoid snd_hook_outmode(int);\nvoid snd_hook_hd(int, int);\nvoid snd_hook_bd_done(int);\nvoid snd_hook_hd2(int, int);\nvoid snd_hook_bd_trans(int, int, int, int);\nvoid snd_hook_sq(int, int);\nint SdrSeReq(int req, char vol, char pan, short pitch)\n{\n    snd_hook_se(req, vol, pan, pitch);"),
     ("ps2_snddrv.c", "int SdrSeCancel(int req) \n{", "int SdrSeCancel(int req) \n{\n    snd_hook_se_cancel(req);"),
     ("ps2_snddrv.c", "int SdrSeChg(int req, char vol, char pan, short pitch)\n{", "int SdrSeChg(int req, char vol, char pan, short pitch)\n{\n    snd_hook_se_chg(req, vol, pan, pitch);"),
     ("ps2_snddrv.c", "int SdrSeAllStop()\n{", "int SdrSeAllStop()\n{\n    snd_hook_se_allstop();"),
     ("ps2_snddrv.c", "int SdrMasterVol(unsigned short mvol)\n{", "int SdrMasterVol(unsigned short mvol)\n{\n    snd_hook_mvol(mvol);"),
     ("ps2_snddrv.c", "int SdrBgmReq(unsigned char port, unsigned char bank, unsigned char vol, unsigned char block) \n{", "int SdrBgmReq(unsigned char port, unsigned char bank, unsigned char vol, unsigned char block) \n{\n    snd_hook_bgm(port, bank, vol, block);"),
+    ("ps2_snddrv.c", "int SdrBgmChg(int req, char vol, char pan, short pitch)\n{", "int SdrBgmChg(int req, char vol, char pan, short pitch)\n{\n    snd_hook_bgm_chg(req, vol, pan, pitch);"),
+    ("ps2_snddrv.c", "int SdrSetOutputMode(int mode)\n{", "int SdrSetOutputMode(int mode)\n{\n    snd_hook_outmode(mode);"),
+    ("ps2_snddrv.c", "int SdrSetRev(unsigned int core, unsigned int mode, short depth, unsigned char delay, unsigned char feedback) \n{", "int SdrSetRev(unsigned int core, unsigned int mode, short depth, unsigned char delay, unsigned char feedback) \n{\n    snd_hook_rev(core, mode, depth);"),
     ("ps2_snddrv.c", "int SdrBgmStop(unsigned char port) \n{", "int SdrBgmStop(unsigned char port) \n{\n    snd_hook_bgm_stop(port);"),
     ("ps2_snddrv.c", "int SdrHDDataSet(int port, int size) \n{", "int SdrHDDataSet(int port, int size) \n{\n    snd_hook_hd(port, size);"),
     ("ps2_snddrv.c", "int SdrHDDataSet2(int port, int size)\n{", "int SdrHDDataSet2(int port, int size)\n{\n    snd_hook_hd2(port, size);"),

@@ -1728,6 +1728,45 @@ static void fb_blit(u_int dbp, u_int dbw, u_int psm, u_int x, u_int y, u_int w, 
                  dbp / 32, w, h, x, y);
 }
 
+/* A CPU picture (0xAABBGGRR, alpha 0x80 = opaque) stretched over a canvas
+ * rectangle, in this frame's order of draws: the movie player's frames
+ * (port/ps2/movie_pss.c).  Freed with the frame like fb_blit's pictures. */
+void gs_draw_picture(const uint32_t *rgba, int w, int h, float x0, float y0, float x1, float y1)
+{
+    RState s;
+    RVert v[2];
+    int handle;
+    if (g_skip_draw || !rgba || w <= 0 || h <= 0)
+        return;
+    handle = rend_tex_create(w, h, rgba);
+    if (handle < 0)
+        return;
+    memset(&s, 0, sizeof s);
+    s.tex = handle;
+    s.tfx = 1;                          /* decal */
+    s.linear = 1;
+    s.clamp_s = s.clamp_t = 1;
+    s.gouraud = 1;
+    s.sc_x1 = 639;
+    s.sc_y1 = 479;
+    memset(v, 0, sizeof v);
+    v[0].x = x0; v[0].y = y0; v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = x1; v[1].y = y1; v[1].u = 1.0f; v[1].v = 1.0f;
+    v[0].w = v[1].w = 1.0f;
+    v[0].fog = v[1].fog = 1.0f;
+    v[0].rgba = v[1].rgba = 0x80808080u;
+    if (!gs.frame_open) {
+        rend_frame_begin();
+        gs.frame_open = 1;
+    }
+    rend_use_target(-1);
+    rend_draw(&s, RPRIM_SPRITE, v, 2);
+    if (fb_blit_nh < 32)
+        fb_blit_h[fb_blit_nh++] = handle;
+    else
+        rend_tex_free(handle);
+}
+
 /* an off-screen target that this texture reads (nothing uploaded over it since) */
 static int tex_target(u_long tex0)
 {

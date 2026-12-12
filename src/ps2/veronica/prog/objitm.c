@@ -1,4 +1,7 @@
 #include "../../../ps2/veronica/prog/objitm.h"
+#ifdef RECVX_PORT
+#include "wave_port.h"
+#endif
 #include "../../../ps2/veronica/prog/MdlPut.h"
 #include "../../../ps2/veronica/prog/flag.h"
 #include "../../../ps2/veronica/prog/hitchk.h"
@@ -1211,7 +1214,6 @@ void bhObj004(O_WRK* op)
     }
 }
 
-#ifndef RECVX_PORT /* port: C version in port/host/ */
 // 98.68% matching
 void bhObj005(O_WRK* op) 
 {
@@ -1386,6 +1388,10 @@ void bhObj005(O_WRK* op)
         
         nb = op->ct2;
         
+#ifdef RECVX_PORT /* port: C versions in port/host/wave_port.h */
+        wave_update_vertices(nb, (unsigned char*)pCnk, (unsigned char*)pOrg, j, sys->wt_zp);
+        wave_decay_grid((float*)sys->wt_wvp, sys->wt_nbpt);
+#else
         asm volatile 
         ("
         .set noreorder
@@ -1535,12 +1541,12 @@ void bhObj005(O_WRK* op)
         
         " : : "r"(sys->wt_nbpt), "r"(sys->wt_wvp), "f"(0.2f) : "$t0", "$t1", "$t2", "memory" 
         );  
+#endif /* RECVX_PORT */
             
     exit:
         break;
     }
 }
-#endif /* RECVX_PORT */
 
 // 100% matching!
 void bhObj006(O_WRK* op) 

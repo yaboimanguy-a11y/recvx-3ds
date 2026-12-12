@@ -230,10 +230,25 @@ typedef struct {
     int status;
     Chan ch[16];
     float vol;
+    int pan_shift;              /* SdrBgmChg pan, as an offset from centre (0 = none) */
+    float tune;                 /* SdrBgmChg pitch: -1..1 of each split's bend range */
 } Track;
 static Track track[NTRACK];
 
 static float master = 1.0f;
+
+/* ---- SdrSetOutputMode / SdrSetRev --------------------------------------------
+ * out_mono: SdrSetOutputMode(0) (the options menu's Mono); both channels get
+ * the mix of the two. Reverb: the PS2's two SPU2 cores each had a reverb mode
+ * (0 off, 5 hall) and a depth; the port has one bus, so a feedback-comb reverb
+ * on the final mix with the larger of the two depths as its wet level. */
+static int out_mono;
+static int rev_mode[2];
+static float rev_depth[2], rev_wet;
+#define REV_N 4
+static const unsigned rev_len[2][REV_N] = { { 1687, 2053, 2477, 2801 }, { 1789, 2179, 2591, 2927 } };
+static float rev_buf[2][REV_N][3000];
+static unsigned rev_pos[2][REV_N];
 static volatile unsigned short se_busy[8];   /* the driver's status: effect slots playing per bank */
 static volatile unsigned short midi_busy;    /* sequence ports playing */
 static volatile unsigned short se_pending[8]; /* requested, not yet started by the audio thread */
@@ -395,8 +410,8 @@ static int track_run(int t)
             if ((st & 0xF0) == 0x90 && d2) {
                 Chan *ch = &tr->ch[c];
                 Voice *v = play_note(tr->inst, ch->program, d1, d2,
-                                     (ch->vol / 127.0f) * (ch->expr / 127.0f) * tr->vol, ch->pan,
-                                     ch->bend / 8192.0f);
+                                     (ch->vol / 127.0f) * (ch->expr / 127.0f) * tr->vol,
+                                     ch->pan + tr->pan_shift, ch->bend / 8192.0f + tr->tune);
                 if (v) {
                     v->track = t;
                     v->chan = c;
@@ -433,7 +448,7 @@ static int track_run(int t)
                 for (i = 0; i < NVOICE; i++)
                     if (voice[i].active && voice[i].track == t && voice[i].chan == c)
                         voice[i].step = step_of(voice[i].rate,
-                                                voice[i].pitch + tr->ch[c].bend / 8192.0f * voice[i].bend_range);
+                                                voice[i].pitch + (tr->ch[c].bend / 8192.0f + tr->tune) * voice[i].bend_range);
             }
             break;
         case 0xF0:
@@ -560,7 +575,7 @@ static void effect_change(int bank, int slot, int vol, int pan, int pitch)
 }
 
 /* ---- requests from the game thread, run by the audio thread ----------------- */
-enum { Q_SE, Q_SE_CHG, Q_SE_CANCEL, Q_SE_ALLSTOP, Q_BGM, Q_BGM_STOP, Q_MVOL };
+enum { Q_SE, Q_SE_CHG, Q_SE_CANCEL, Q_SE_ALLSTOP, Q_BGM, Q_BGM_STOP, Q_MVOL, Q_BGM_CHG, Q_REV, Q_OUTMODE };
 typedef struct { int op, a, b, c, vol, pan, pitch; } Req;
 #define NQ 256
 static Req q[NQ];
@@ -604,6 +619,50 @@ static void apply(const Req *r)
         for (t = 0; t < NTRACK; t++)
             if (track[t].active && track[t].port == r->a)
                 track_stop(t);
+        break;
+    case Q_BGM_CHG:                     /* SdrBgmChg: volume, pan, pitch of the port's sequence */
+        for (t = 0; t < NTRACK; t++) {
+            Track *tr = &track[t];
+            float nv = r->vol < 0 ? tr->vol : r->vol / 127.0f;
+            int i;
+            if (!tr->active || tr->port != r->a)
+                continue;
+            if (tr->vol > 0.0f && nv != tr->vol)        /* sounding notes follow the fade */
+                for (i = 0; i < NVOICE; i++)
+                    if (voice[i].active && voice[i].track == t) {
+                        voice[i].gl *= nv / tr->vol;
+                        voice[i].gr *= nv / tr->vol;
+                    }
+            tr->vol = nv;
+            if (r->pan >= 0)
+                tr->pan_shift = r->pan - 64;
+            if (r->pitch >= 0) {
+                tr->tune = (r->pitch - 8192) / 8192.0f;
+                for (i = 0; i < NVOICE; i++)
+                    if (voice[i].active && voice[i].track == t)
+                        voice[i].step = step_of(voice[i].rate, voice[i].pitch +
+                                                (tr->ch[voice[i].chan].bend / 8192.0f + tr->tune) * voice[i].bend_range);
+            }
+        }
+        break;
+    case Q_REV:                         /* a = core, b = mode, vol = depth */
+        if (r->a >= 0 && r->a < 2) {
+            rev_mode[r->a] = r->b;
+            rev_depth[r->a] = r->vol > 0 ? r->vol / 32767.0f : 0.0f;
+        }
+        rev_wet = 0.0f;
+        for (t = 0; t < 2; t++)
+            if (rev_mode[t] != 0 && rev_depth[t] > rev_wet)
+                rev_wet = rev_depth[t];
+        if (rev_wet > 1.0f)
+            rev_wet = 1.0f;
+        if (rev_wet == 0.0f) {          /* off: drop the tail so it doesn't replay later */
+            memset(rev_buf, 0, sizeof rev_buf);
+            memset(rev_pos, 0, sizeof rev_pos);
+        }
+        break;
+    case Q_OUTMODE:
+        out_mono = r->a == 0;
         break;
     case Q_MVOL:
         master = r->vol / 16383.0f;
@@ -759,6 +818,27 @@ void snd_hook_bgm_stop(int port)
         push(r);
 }
 
+void snd_hook_bgm_chg(int port, int vol, int pan, int pitch)
+{
+    Req r = { Q_BGM_CHG, port, 0, 0, vol, pan, pitch };
+    if (ready())
+        push(r);
+}
+
+void snd_hook_rev(int core, int mode, int depth)
+{
+    Req r = { Q_REV, core, mode, 0, depth, -1, -1 };
+    if (ready() && core >= 0 && core < 2 && mode >= 0 && mode < 10)
+        push(r);
+}
+
+void snd_hook_outmode(int mode)
+{
+    Req r = { Q_OUTMODE, mode, 0, 0, -1, -1, -1 };
+    if (ready())
+        push(r);
+}
+
 void snd_hook_mvol(int mvol)
 {
     Req r = { Q_MVOL, 0, 0, 0, mvol, -1, -1 };
@@ -848,6 +928,24 @@ void snd_render(short *out, unsigned n)
         for (i = 0; i < 6; i++)
             se_busy[i] = busy[i];
         midi_busy = mb;
+        if (out_mono)
+            for (i = 0; i < m; i++)
+                mix[2 * i] = mix[2 * i + 1] = (mix[2 * i] + mix[2 * i + 1]) * 0.5f;
+        if (rev_wet > 0.0f) {
+            for (i = 0; i < m; i++)
+                for (k = 0; k < 2; k++) {
+                    float in = mix[2 * i + k], wet = 0.0f;
+                    unsigned c;
+                    for (c = 0; c < REV_N; c++) {
+                        float *b = &rev_buf[k][c][rev_pos[k][c]];
+                        wet += *b;
+                        *b = in * 0.25f + *b * 0.7f;
+                        if (++rev_pos[k][c] >= rev_len[k][c])
+                            rev_pos[k][c] = 0;
+                    }
+                    mix[2 * i + k] = in + wet * rev_wet * 0.6f;
+                }
+        }
         for (i = 0; i < m * 2; i++) {
             float s = mix[i];
             out[done * 2 + i] = (short)(s > 32767.0f ? 32767 : (s < -32768.0f ? -32768 : s));

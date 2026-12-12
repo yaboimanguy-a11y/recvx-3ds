@@ -238,9 +238,6 @@ int sceMpegDemuxPssRing(sceMpeg *mp, u_char *start, int size, u_char *base, int 
 { (void)mp; (void)start; (void)base; (void)ringsize; return size; }
 
 
-/* ---- VU0 water-wave effect (micro program): not drawn yet ------------------ */
-void bhObj005(void *op) { (void)op; }
-
 /* ---- the game's printf ----------------------------------------------------- */
 #undef printf
 int recvx_printf(const char *fmt, ...)

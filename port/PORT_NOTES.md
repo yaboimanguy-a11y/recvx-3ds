@@ -28,7 +28,7 @@ Run the census: `python3 port/tools/census.py [--target wasm] [--file] [--only N
 | Layer | Files | Plan |
 | --- | --- | --- |
 | Drawing (VU1 strips, clipping, GS packets) | ps2_Vu1Strip, ps2_Vu1Scissor2, ps2_NinjaCnk, ps2_dummy, ps2_loadtim2, ps2_NaDraw2D | stub for the boot test, then the citro3d renderer |
-| Movies (Sofdec / MPEG IPU) | ps2_MovieFunc, ps2_sfd_mw | stub (skip movies) |
+| Movies (Sofdec / MPEG IPU) | ps2_MovieFunc, ps2_sfd_mw | `ps2/movie_pss.c` + `host/mpeg2_dec.c` + `host/pss_demux.c` (PSS from the disc, own MPEG-2 decoder); see TODO_RE.md |
 | Sound driver (IOP RPC) | ps2_snddrv, sdfunc, ps2_sg_sd, cri lsc_err | host mixer |
 | VU0 wave micro-program | objitm (bhObj005) | C from ps2_vu0.vsm |
 | JPN-only save history | JPN/ps2_sg_uf | leave out (US build) |
